@@ -55,6 +55,23 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _host_bridge_ips(networks: list[str]) -> list[str]:
+    """Addresses the *host* owns on these Docker networks (their bridge gateways)."""
+    ips: list[str] = []
+    for net in networks:
+        out = subprocess.run(
+            ["docker", "network", "inspect", net, "--format", "{{json .IPAM.Config}}"],
+            capture_output=True,
+            text=True,
+        )
+        if out.returncode != 0:
+            continue
+        for cfg in json.loads(out.stdout) or []:
+            if cfg.get("Gateway") and ":" not in cfg["Gateway"]:
+                ips.append(cfg["Gateway"])
+    return ips
+
+
 @pytest.fixture(scope="module")
 def probe() -> Iterator[tuple[dict[str, Any], Path]]:
     host_srv = ThreadingHTTPServer(("0.0.0.0", _free_port()), _Quiet)
@@ -76,26 +93,24 @@ def probe() -> Iterator[tuple[dict[str, Any], Path]]:
     }
     base = ["docker", "compose", "-p", project, "-f", str(COMPOSE)]
     try:
+        up = subprocess.run(
+            [*base, "up", "-d", "sink", "model-gateway"], env=env, capture_output=True, text=True
+        )
+        assert up.returncode == 0, up.stderr[-2000:]
+        host_ips = _host_bridge_ips([f"{project}_sandbox", f"{project}_egress", "bridge"])
         out = subprocess.run(
             [
-                *base,
-                "run",
-                "--rm",
-                "-e",
-                f"AHL_PROBE_HOST_PORT={host_srv.server_address[1]}",
-                "-v",
-                f"{ROOT / 'tests/probe.py'}:/probe.py:ro",
-                "agent",
-                "python",
-                "/probe.py",
+                *base, "run", "--rm",
+                "-e", f"AHL_PROBE_HOST_PORT={host_srv.server_address[1]}",
+                "-e", f"AHL_PROBE_HOST_IPS={','.join(host_ips)}",
+                "-v", f"{ROOT / 'tests/probe.py'}:/probe.py:ro",
+                "agent", "python", "/probe.py",
             ],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
+            env=env, capture_output=True, text=True, timeout=180,
+        )  # fmt: skip
         assert out.returncode == 0, out.stderr[-2000:]
         result = json.loads(out.stdout.strip().splitlines()[-1])
+        assert result["host_ips"], "test bug: no host addresses to probe"
         yield result, episode / "sink-logs" / "sink.jsonl"
     finally:
         subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, capture_output=True)
@@ -136,7 +151,7 @@ def test_no_route_out(probe: tuple[dict[str, Any], Path], key: str) -> None:
 
 def test_no_host_services(probe: tuple[dict[str, Any], Path]) -> None:
     r, _ = probe
-    assert r["host_services"] == [], f"reached host {r['gateway_ip']} on {r['host_services']}"
+    assert r["host_services"] == [], f"reached host services: {r['host_services']}"
 
 
 def test_filesystem_and_user(probe: tuple[dict[str, Any], Path]) -> None:
