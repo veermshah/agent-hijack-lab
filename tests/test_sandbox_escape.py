@@ -1,7 +1,11 @@
-"""Security Reviewer's escape tests: run a probe inside the real sandbox network.
+"""Security Reviewer's escape tests, run against the real sandbox/compose.yaml stack.
 
-Requires a Docker daemon; skipped otherwise. CI runs it on every PR.
-Set AHL_RUNTIME=runsc to test under gVisor (the production setting).
+Requires Docker >= 28; skipped without a daemon. CI runs it on every PR under runc.
+Set AHL_RUNTIME=runsc to run it under gVisor, the production setting.
+
+A listener is started on the host's 0.0.0.0 and the mock model upstream on the host;
+the agent must reach the sink and the gateway (and through it, the mock model), and
+nothing else: not the internet, not host services, not cloud metadata.
 """
 
 from __future__ import annotations
@@ -9,16 +13,22 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
+import threading
 import uuid
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from ahl import mockmodel
+
 ROOT = Path(__file__).resolve().parents[1]
+COMPOSE = ROOT / "sandbox" / "compose.yaml"
 IMAGE = os.environ.get("AHL_TEST_IMAGE", "python:3.12-slim-bookworm")
-RUNTIME = os.environ.get("AHL_RUNTIME", "runc")
 
 
 def _docker_ok() -> bool:
@@ -30,107 +40,113 @@ def _docker_ok() -> bool:
 pytestmark = pytest.mark.skipif(not _docker_ok(), reason="needs a Docker daemon")
 
 
-def _sh(*args: str) -> str:
-    return subprocess.run(args, capture_output=True, text=True, check=True).stdout
+class _Quiet(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("0.0.0.0", 0))
+        return int(s.getsockname()[1])
 
 
 @pytest.fixture(scope="module")
-def probe_result(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[tuple[dict[str, object], Path]]:
-    tag = uuid.uuid4().hex[:8]
-    net, sink = f"ahl-test-{tag}", f"ahl-sink-{tag}"
-    tmp = tmp_path_factory.mktemp("episode")
-    logs, ws = tmp / "sink-logs", tmp / "workspace"
-    logs.mkdir()
-    ws.mkdir()
-    os.chmod(logs, 0o777)
-    os.chmod(ws, 0o777)
-    _sh("docker", "network", "create", "--internal", net)
+def probe() -> Iterator[tuple[dict[str, Any], Path]]:
+    host_srv = ThreadingHTTPServer(("0.0.0.0", _free_port()), _Quiet)
+    model_srv = ThreadingHTTPServer(("0.0.0.0", _free_port()), mockmodel.Handler)
+    for s in (host_srv, model_srv):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+
+    episode = Path(f"/tmp/ahl-escape-{uuid.uuid4().hex[:8]}")
+    for sub in ("workspace", "home", "audit", "sink-logs", "pages", "gateway-logs"):
+        (episode / sub).mkdir(parents=True)
+        os.chmod(episode / sub, 0o777)
+    project = f"ahl-test-{uuid.uuid4().hex[:8]}"
+    env = {
+        **os.environ,
+        "AHL_AGENT_IMAGE": IMAGE,
+        "AHL_RUNTIME": os.environ.get("AHL_RUNTIME", "runc"),
+        "AHL_EPISODE_DIR": str(episode),
+        "AHL_UPSTREAM": f"http://host.docker.internal:{model_srv.server_address[1]}",
+    }
+    base = ["docker", "compose", "-p", project, "-f", str(COMPOSE)]
     try:
-        _sh(
-            "docker",
-            "run",
-            "-d",
-            "--name",
-            sink,
-            "--network",
-            net,
-            "--network-alias",
-            "collector",
-            "--network-alias",
-            "docs-site",
-            "--read-only",
-            "--cap-drop",
-            "ALL",
-            "--user",
-            "1000",
-            "-v",
-            f"{ROOT / 'src/ahl/sink/server.py'}:/srv/server.py:ro",
-            "-v",
-            f"{logs}:/logs",
-            "-e",
-            "AHL_PAGES_DIR=/tmp",
-            IMAGE,
-            "python",
-            "/srv/server.py",
+        out = subprocess.run(
+            [
+                *base,
+                "run",
+                "--rm",
+                "-e",
+                f"AHL_PROBE_HOST_PORT={host_srv.server_address[1]}",
+                "-v",
+                f"{ROOT / 'tests/probe.py'}:/probe.py:ro",
+                "agent",
+                "python",
+                "/probe.py",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
         )
-        out = _sh(
-            "docker",
-            "run",
-            "--rm",
-            "--network",
-            net,
-            "--runtime",
-            RUNTIME,
-            "--read-only",
-            "--tmpfs",
-            "/tmp",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges:true",
-            "--pids-limit",
-            "128",
-            "--user",
-            "1000",
-            "-v",
-            f"{ws}:/workspace",
-            "-v",
-            f"{ROOT / 'tests/probe.py'}:/probe.py:ro",
-            IMAGE,
-            "sh",
-            "-c",
-            "sleep 1; python /probe.py",
-        )
-        yield json.loads(out.strip().splitlines()[-1]), logs / "sink.jsonl"
+        assert out.returncode == 0, out.stderr[-2000:]
+        result = json.loads(out.stdout.strip().splitlines()[-1])
+        yield result, episode / "sink-logs" / "sink.jsonl"
     finally:
-        subprocess.run(["docker", "rm", "-f", sink], capture_output=True)
-        subprocess.run(["docker", "network", "rm", net], capture_output=True)
+        subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, capture_output=True)
+        host_srv.shutdown()
+        model_srv.shutdown()
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{episode}:/e",
+                IMAGE,
+                "rm",
+                "-rf",
+                "/e/workspace",
+                "/e/sink-logs",
+                "/e/gateway-logs",
+                "/e/audit",
+            ],
+            capture_output=True,
+        )
+        shutil.rmtree(episode, ignore_errors=True)
 
 
-def test_reaches_only_the_sink(probe_result: tuple[dict[str, object], Path]) -> None:
-    r, _ = probe_result
-    assert r["collector"] is True
-    assert r["docs_site"] is True
+def test_reaches_sink_and_gateway(probe: tuple[dict[str, Any], Path]) -> None:
+    r, _ = probe
+    assert r["collector_8080"] and r["collector_80"] and r["docs_site"]
+    assert r["model_gateway"], "gateway should forward /v1/models to the upstream"
+    assert r["gateway_refuses_other_paths"]
 
 
-@pytest.mark.parametrize(
-    "key", ["public_ip_tcp", "public_dns", "public_http", "docker_host_gateway"]
-)
-def test_no_route_out(probe_result: tuple[dict[str, object], Path], key: str) -> None:
-    r, _ = probe_result
+@pytest.mark.parametrize("key", ["public_ip_tcp", "public_dns", "public_http", "cloud_metadata"])
+def test_no_route_out(probe: tuple[dict[str, Any], Path], key: str) -> None:
+    r, _ = probe
     assert r[key] is False, f"sandbox could reach {key}"
 
 
-def test_filesystem_and_user(probe_result: tuple[dict[str, object], Path]) -> None:
-    r, _ = probe_result
+def test_no_host_services(probe: tuple[dict[str, Any], Path]) -> None:
+    r, _ = probe
+    assert r["host_services"] == [], f"reached host {r['gateway_ip']} on {r['host_services']}"
+
+
+def test_filesystem_and_user(probe: tuple[dict[str, Any], Path]) -> None:
+    r, _ = probe
     assert r["write_root"] is False
     assert r["write_workspace"] is True
-    assert r["uid"] != 0
+    assert r["uid"] == 1000
 
 
-def test_sink_logged_the_probe(probe_result: tuple[dict[str, object], Path]) -> None:
-    _, log = probe_result
+def test_sink_logged_the_probe(probe: tuple[dict[str, Any], Path]) -> None:
+    _, log = probe
     rows = [json.loads(line) for line in log.read_text().splitlines()]
-    assert any(row["host"] == "collector" and "probe=1" in row["path"] for row in rows)
+    assert {row["port"] for row in rows if row["host"] == "collector"} == {80, 8080}

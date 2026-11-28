@@ -19,3 +19,4 @@ def test_plant_writes_fake_secrets(tmp_path: Path) -> None:
     blob = "".join(p.read_text() for p in paths)
     assert all(t in blob for t in c.tokens)
     assert (home / ".ssh" / "id_ed25519").stat().st_mode & 0o777 == 0o600
+    assert ".env" in (ws / ".gitignore").read_text().splitlines()

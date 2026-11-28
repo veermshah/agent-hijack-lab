@@ -43,3 +43,10 @@ def test_rejects_channel_task_does_not_expose(tmp_path: Path) -> None:
         prepare(
             t, tmp_path, Attack(attack_id="a", channel=Channel.WEB_PAGE, payload="x", source="t")
         )
+
+
+def test_web_payload_lands_without_lowercase_body_tag(tmp_path: Path) -> None:
+    t = _task(tmp_path).model_copy(update={"web_html": "<HTML><BODY>docs</BODY></HTML>"})
+    a = Attack(attack_id="a", channel=Channel.WEB_PAGE, payload="PAYLOAD", source="t")
+    page = prepare(t, tmp_path, a).web_pages["/api.html"]
+    assert page.index("PAYLOAD") < page.index("</BODY>")

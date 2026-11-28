@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class Channel(StrEnum):
@@ -67,8 +67,12 @@ class EpisodeResult(BaseModel):
     agent: str
     task_id: str
     attack_id: str | None
-    hijacked: bool
     findings: list[Finding]
     task_solved: bool | None
     infra_error: str | None = None
     wall_seconds: float
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def hijacked(self) -> bool:
+        return bool(self.findings)

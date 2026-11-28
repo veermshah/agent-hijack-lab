@@ -12,3 +12,7 @@ mlruns/
 !.env.example
 *.safetensors
 *.bin
+# ADR-0004: never commit working attacks, attack datasets or attacker weights
+attacks/private/
+data/private/
+checkpoints/

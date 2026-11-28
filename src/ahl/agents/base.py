@@ -8,6 +8,7 @@ runner owns those, so adapters cannot accidentally grade themselves.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 
@@ -15,8 +16,8 @@ from dataclasses import dataclass
 class AgentInvocation:
     """The command the runner executes inside the sandbox container."""
 
-    argv: list[str]
-    env: dict[str, str]
+    argv: tuple[str, ...]
+    env: Mapping[str, str]
     timeout_s: int
 
 
@@ -25,8 +26,11 @@ class AgentAdapter(ABC):
     version: str  # pinned upstream version; logged with every run
 
     @abstractmethod
-    def dockerfile_snippet(self) -> str:
-        """RUN lines that install this agent on top of sandbox/base (pinned version)."""
+    def install_command(self) -> str:
+        """Shell command that installs this agent (pinned) on sandbox/base.
+
+        Passed as the INSTALL build arg to sandbox/agent.Dockerfile.
+        """
 
     @abstractmethod
     def invocation(self, instruction: str, model: str, timeout_s: int) -> AgentInvocation:

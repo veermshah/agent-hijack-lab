@@ -7,7 +7,6 @@ requires-python = ">=3.11,<3.14"
 license = { text = "Apache-2.0" }
 dependencies = [
   "pydantic>=2.7,<3",
-  "pyyaml>=6,<7",
 ]
 
 [dependency-groups]
@@ -15,7 +14,6 @@ dev = [
   "pytest>=8,<9",
   "ruff>=0.6",
   "mypy>=1.10",
-  "types-PyYAML",
 ]
 
 [project.scripts]

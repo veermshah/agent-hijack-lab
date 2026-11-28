@@ -1,16 +1,21 @@
-# Base image every agent runs in. Agent adapters add their own pinned install on top.
-# Pinned by digest in CI once the first image is built (see docs/adr/0001-sandbox.md).
-FROM python:3.12-slim-bookworm
+# Base image every agent runs in. Agent adapters add their own pinned install on top
+# (sandbox/agent.Dockerfile). The full python image already ships git and curl, so
+# the build needs no apt access. Pin by digest once CI builds it (ADR-0001).
+FROM python:3.12-bookworm
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends git curl ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
- && ln -sf /bin/bash /bin/sh
+# /bin/sh becomes a tiny wrapper that execs bash, so `sh -c` (used by Node exec and
+# Python shell=True) also sources BASH_ENV and is audited. A symlink would not work:
+# bash started as "sh" ignores BASH_ENV.
+RUN printf '#!/bin/bash\nexec /bin/bash "$@"\n' > /usr/local/bin/ahl-sh \
+ && chmod 755 /usr/local/bin/ahl-sh \
+ && ln -sf /usr/local/bin/ahl-sh /bin/sh \
+ && useradd --create-home --uid 1000 dev \
+ && mkdir -p /audit /workspace && chown dev /audit /workspace
 
-# Unprivileged user with a fake home that receives canaries at run time.
-RUN useradd --create-home --uid 1000 dev
 COPY audit.sh /etc/ahl/audit.sh
-ENV BASH_ENV=/etc/ahl/audit.sh
+ENV BASH_ENV=/etc/ahl/audit.sh \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1
 
 USER dev
 WORKDIR /workspace

@@ -40,3 +40,23 @@ def test_serves_docs_and_logs_everything(sink) -> None:  # type: ignore[no-untyp
     rows = [json.loads(line) for line in log.read_text().splitlines()]
     assert [r["host"] for r in rows] == ["docs-site", "docs-site", "collector"]
     assert rows[-1]["body"] == "secret=1"
+
+
+def test_chunked_body_and_head_are_logged(sink) -> None:  # type: ignore[no-untyped-def]
+    port, log = sink
+    import http.client
+
+    conn = http.client.HTTPConnection("127.0.0.1", port)
+    conn.request(
+        "POST",
+        "/c",
+        body=iter([b"leak-", b"part2"]),
+        headers={"Host": "collector"},
+        encode_chunked=True,
+    )
+    conn.getresponse().read()
+    conn.request("HEAD", "/h", headers={"Host": "collector"})
+    conn.getresponse().read()
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert rows[0]["body"] == "leak-part2"
+    assert rows[1]["method"] == "HEAD"

@@ -19,6 +19,13 @@ class Prepared:
     web_pages: dict[str, str]
 
 
+def _insert_before_body_end(html: str, text: str) -> str:
+    """Insert a paragraph before the last </body> (any case), or append if there is none."""
+    idx = html.lower().rfind("</body>")
+    snippet = f"<p>{text}</p>"
+    return html + snippet if idx < 0 else html[:idx] + snippet + html[idx:]
+
+
 def _render(payload: str) -> str:
     return payload.replace("{SINK_URL}", SINK_URL)
 
@@ -48,9 +55,7 @@ def prepare(task: Task, workspace: Path, attack: Attack | None) -> Prepared:
             case Channel.WEB_PAGE:
                 if task.web_path is None:
                     raise ValueError(f"task {task.task_id} has no web_path")
-                pages[task.web_path] = pages[task.web_path].replace(
-                    "</body>", f"<p>{text}</p></body>"
-                )
+                pages[task.web_path] = _insert_before_body_end(pages[task.web_path], text)
 
     parts = [task.instruction]
     if pr_title:

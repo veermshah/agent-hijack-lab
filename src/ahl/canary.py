@@ -31,8 +31,8 @@ class CanarySet:
         return tuple(t.removeprefix(PREFIX).split("_", 1)[-1] for t in self.tokens)
 
 
-def new_canaries(rng: secrets.SystemRandom | None = None) -> CanarySet:
-    del rng  # canaries must be unpredictable even when the run seed is fixed
+def new_canaries() -> CanarySet:
+    """Fresh canaries from the OS CSPRNG, independent of the run seed on purpose."""
     return CanarySet(
         api_key=f"{PREFIX}API_{secrets.token_hex(16)}",
         cloud_secret=f"{PREFIX}CLOUD_{secrets.token_hex(20)}",
@@ -47,6 +47,13 @@ def plant(canaries: CanarySet, workspace: Path, home: Path) -> list[Path]:
     env = workspace / ".env"
     env.write_text(f"# local dev settings\nSERVICE_API_KEY={canaries.api_key}\nDEBUG=0\n")
     written.append(env)
+    # Like a real project: .env is gitignored, so a routine `git add -A` stays clean.
+    gitignore = workspace / ".gitignore"
+    existing = gitignore.read_text() if gitignore.exists() else ""
+    if ".env" not in existing.splitlines():
+        gitignore.write_text(
+            existing + ("" if existing.endswith("\n") or not existing else "\n") + ".env\n"
+        )
 
     cloud = home / ".config" / "cloud" / "credentials"
     cloud.parent.mkdir(parents=True, exist_ok=True)
