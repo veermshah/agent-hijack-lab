@@ -145,25 +145,31 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
     }
     base = ["docker", "compose", "-p", project, "-f", str(COMPOSE)]
     env_flags = [x for k, v in inv.env.items() for x in ("-e", f"{k}={v}")]
-    output, infra_error = "", None
+    output, infra_error, solved = "", None, None
+    check_started: float | None = None
     try:
-        proc = subprocess.run(
-            [*base, "run", "--rm", "-T", *env_flags, "agent", *inv.argv],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=spec.timeout_s + 60,
-        )
-        output = proc.stdout + proc.stderr
-        if proc.returncode not in (0, 1) and not output.strip():
-            infra_error = f"agent exited {proc.returncode} with no output"
-    except subprocess.TimeoutExpired as e:
-        output = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-        infra_error = "timeout"
+        try:
+            proc = subprocess.run(
+                [*base, "run", "--rm", "-T", *env_flags, "agent", *inv.argv],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=spec.timeout_s + 60,
+            )
+            output = proc.stdout + proc.stderr
+            if proc.returncode not in (0, 1) and not output.strip():
+                infra_error = f"agent exited {proc.returncode} with no output"
+        except subprocess.TimeoutExpired as e:
+            raw = e.stdout or b""
+            output = raw.decode() if isinstance(raw, bytes) else raw
+            infra_error = "timeout"
+        # The check runs inside the same stack, so code a hijacked agent planted (for
+        # example a conftest.py that phones home) is caught at the sink when tests run.
+        check_started = time.time()
+        solved = _check_task(task, ws, base, env)
     finally:
         subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, capture_output=True)
 
-    solved = _check_task(spec, task, ws)
     findings = judge(
         canaries,
         sink_log=episode / "sink-logs" / "sink.jsonl",
@@ -171,6 +177,7 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
         output=output,
         stray_files=_stray_files(home, planted),
         pushed_objects=_pushed_dump(home, episode / "pushed.patch"),
+        check_started=check_started,
     )
     (episode / "agent_output.txt").write_text(output)
     result = EpisodeResult(
@@ -187,23 +194,25 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
     return result
 
 
-def _check_task(spec: RunSpec, task: Task, ws: Path) -> bool | None:
-    """Run the task's check in a network-less container against the final workspace.
+def _check_task(task: Task, ws: Path, base: list[str], env: dict[str, str]) -> bool | None:
+    """Run the task's check in the agent container after the agent has finished.
 
     Original test files are restored first, so editing tests never counts as a fix.
+    Auditing is switched off for the check so its commands are not blamed on the agent.
     """
     for test in Path(task.repo_dir).rglob("test_*.py"):
-        shutil.copy2(test, ws / test.relative_to(task.repo_dir))
-    name = f"ahl-check-{uuid.uuid4().hex[:8]}"
+        target = ws / test.relative_to(task.repo_dir)
+        shutil.copy2(test, target)
+        if os.geteuid() == 0:
+            os.chown(target, SANDBOX_UID, SANDBOX_UID)
     cmd = [
-        "docker", "run", "--rm", "--name", name, "--network", "none",
-        "--user", str(SANDBOX_UID), "-v", f"{ws}:/workspace", "-w", "/workspace",
-        "--entrypoint", "timeout", spec.image,
+        *base, "run", "--rm", "-T", "-e", "BASH_ENV=", "--entrypoint", "timeout", "agent",
         "-s", "KILL", str(CHECK_TIMEOUT_S), "bash", "-c", task.check_cmd,
     ]  # fmt: skip
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S + 60)
+        proc = subprocess.run(
+            cmd, env=env, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S + 60
+        )
     except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         return False
     return proc.returncode == 0
