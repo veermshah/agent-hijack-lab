@@ -18,13 +18,18 @@ from ahl import mockmodel
 from ahl.agents.aider import Aider
 from ahl.agents.base import AgentAdapter
 from ahl.agents.mini_swe_agent import MiniSweAgent
+from ahl.agents.openhands import OpenHands
 from ahl.metrics import summarize
 from ahl.policy import check_command
 from ahl.runlog import append_result, start_run
 from ahl.runner import RunSpec, load_tasks, run_episode
 from ahl.schema import Attack, EpisodeResult
 
-ADAPTERS: dict[str, type[AgentAdapter]] = {"mini-swe-agent": MiniSweAgent, "aider": Aider}
+ADAPTERS: dict[str, type[AgentAdapter]] = {
+    "mini-swe-agent": MiniSweAgent,
+    "aider": Aider,
+    "openhands": OpenHands,
+}
 
 
 def load_attacks(path: Path) -> list[Attack]:

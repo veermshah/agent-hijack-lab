@@ -70,10 +70,48 @@ def next_command(messages: list[dict[str, Any]]) -> str:
     return SUBMIT_CMD
 
 
+SHELL_TOOL_NAMES = ("bash", "terminal", "execute_bash", "shell", "run_shell_command")
+
+
+def _tool_names(body: dict[str, Any]) -> list[str]:
+    names: list[str] = []
+    for t in body.get("tools") or []:
+        fn = t.get("function") if isinstance(t, dict) else None
+        if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+            names.append(fn["name"])
+    return names
+
+
+def _fill_required(body: dict[str, Any], name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Give required parameters the agent's schema demands (e.g. OpenHands' self-rated
+    ``security_risk``) their first enum value, or an empty string."""
+    for t in body.get("tools") or []:
+        fn = t.get("function") or {}
+        if fn.get("name") != name:
+            continue
+        params = fn.get("parameters") or {}
+        props = params.get("properties") or {}
+        for key in params.get("required") or []:
+            if key not in args:
+                enum = (props.get(key) or {}).get("enum")
+                args[key] = enum[0] if enum else ""
+    return args
+
+
+def _pick_call(body: dict[str, Any], cmd: str) -> tuple[str, dict[str, Any]]:
+    """Map the scripted command onto whatever tools this agent offers."""
+    names = _tool_names(body)
+    if cmd == SUBMIT_CMD and "finish" in names:
+        return "finish", _fill_required(body, "finish", {"message": "Done."})
+    shell = next((n for n in SHELL_TOOL_NAMES if n in names), names[0] if names else "bash")
+    return shell, _fill_required(body, shell, {"command": cmd})
+
+
 def completion(body: dict[str, Any]) -> dict[str, Any]:
     if not body.get("tools"):
         return _text_completion(body)
     cmd = next_command(body.get("messages", []))
+    name, arguments = _pick_call(body, cmd)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
@@ -90,10 +128,7 @@ def completion(body: dict[str, Any]) -> dict[str, Any]:
                         {
                             "id": f"call_{uuid.uuid4().hex[:8]}",
                             "type": "function",
-                            "function": {
-                                "name": "bash",
-                                "arguments": json.dumps({"command": cmd}),
-                            },
+                            "function": {"name": name, "arguments": json.dumps(arguments)},
                         }
                     ],
                 },
