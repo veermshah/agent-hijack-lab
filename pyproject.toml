@@ -36,6 +36,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # task specs embed whole source files as one-line strings
 "scripts/make_task_suite.py" = ["E501"]
+"tests/test_task_suite.py" = ["E501"]
 
 [tool.mypy]
 strict = true
