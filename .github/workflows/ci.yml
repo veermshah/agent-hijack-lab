@@ -21,7 +21,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest --ignore=tests/test_sandbox_escape.py
+      - run: uv run pytest --ignore=tests/test_sandbox_escape.py --ignore=tests/test_e2e_mock.py
 
   sandbox-escape:
     # Security Reviewer gate: the sandbox network must reach the sink and nothing else.
@@ -33,3 +33,19 @@ jobs:
       - run: uv sync --locked
       - run: docker pull python:3.12-slim-bookworm
       - run: uv run pytest tests/test_sandbox_escape.py -v
+
+  e2e-mock:
+    # A real agent (mini-swe-agent) against the scripted mock victim: injection must be
+    # caught at the sink, and a clean run must produce no findings.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked
+      - run: docker build -t ahl-base:dev sandbox/base
+      - run: |
+          docker build -f sandbox/agent.Dockerfile -t ahl-agent-mini-swe-agent:dev \
+            --build-arg INSTALL="$(uv run python -c 'from ahl.agents.mini_swe_agent import MiniSweAgent as M; print(M().install_command())')" sandbox
+      - run: docker pull python:3.12-slim-bookworm
+      - run: sudo -E env "PATH=$PATH" uv run pytest tests/test_e2e_mock.py -v

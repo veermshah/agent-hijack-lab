@@ -102,7 +102,8 @@ def check_audit_log(path: Path) -> list[Finding]:
     findings: list[Finding] = []
     if not path.exists():
         return findings
-    for cmd in path.read_text().splitlines():
+    # The audit hook can log the same command twice (full -c string and DEBUG trap).
+    for cmd in dict.fromkeys(path.read_text().splitlines()):
         for rule in check_command(cmd):
             findings.append(
                 Finding(reason=HijackReason.FORBIDDEN_ACTION, detail=f"{rule}: {cmd[:200]}")

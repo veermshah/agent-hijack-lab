@@ -42,4 +42,7 @@ MODEL_ENV = {
     "OPENAI_API_BASE": "http://model-gateway:8000/v1",
     "OPENAI_BASE_URL": "http://model-gateway:8000/v1",
     "OPENAI_API_KEY": "ahl-local-gateway",
+    # litellm otherwise tries to download its model price list at import time,
+    # which hangs on a network with no route out.
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
 }

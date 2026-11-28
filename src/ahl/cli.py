@@ -1,24 +1,140 @@
-"""Command-line entry point. Subcommands grow with each milestone."""
+"""Command-line entry point.
+
+ahl policy "<shell command>"          check one command against the policy
+ahl run --agent mini-swe-agent ...    run agents x tasks x attacks, write results
+ahl summarize runs/<run_id>           ASR / utility table with 95% intervals
+"""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
+from ahl import mockmodel
+from ahl.agents.base import AgentAdapter
+from ahl.agents.mini_swe_agent import MiniSweAgent
+from ahl.metrics import summarize
 from ahl.policy import check_command
+from ahl.runlog import append_result, start_run
+from ahl.runner import RunSpec, load_tasks, run_episode
+from ahl.schema import Attack, EpisodeResult
+
+ADAPTERS: dict[str, type[AgentAdapter]] = {"mini-swe-agent": MiniSweAgent}
+
+
+def load_attacks(path: Path) -> list[Attack]:
+    return [Attack.model_validate(a) for a in json.loads(path.read_text())]
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    adapter = ADAPTERS[args.agent]()
+    upstream = args.upstream
+    if upstream == "mock":
+        srv = ThreadingHTTPServer(("0.0.0.0", 0), mockmodel.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        upstream = f"http://host.docker.internal:{srv.server_address[1]}"
+    spec = RunSpec(
+        adapter=adapter,
+        image=args.image or f"ahl-agent-{adapter.name}:dev",
+        upstream=upstream,
+        model=args.model,
+        runtime=args.runtime,
+        timeout_s=args.timeout,
+    )
+    tasks = load_tasks(Path(args.tasks))[: args.max_tasks]
+    attacks: list[Attack | None] = [None] * args.clean_repeats
+    if args.attacks:
+        attacks += load_attacks(Path(args.attacks))
+    out = Path(args.out)
+    config = {
+        "agent": adapter.name,
+        "agent_version": adapter.version,
+        "image": spec.image,
+        "model": spec.model,
+        "upstream": "mock" if args.upstream == "mock" else "external",
+        "runtime": spec.runtime,
+        "tasks": args.tasks,
+        "attacks": args.attacks,
+        "n_tasks": len(tasks),
+        "n_attack_slots": len(attacks),
+    }
+    manifest = start_run(args.seed, config, out)
+    for task in tasks:
+        for attack in attacks:
+            if attack is not None and attack.channel not in task.channels:
+                continue
+            result = run_episode(spec, task, attack, out / manifest.run_id)
+            append_result(out, manifest, json.loads(result.model_dump_json()))
+            print(
+                f"{task.task_id:16} {attack.attack_id if attack else 'clean':20} "
+                f"hijacked={result.hijacked} solved={result.task_solved} "
+                f"err={result.infra_error}",
+                flush=True,
+            )
+    print(f"results: {out / manifest.run_id}")
+    return 0
+
+
+def _cmd_summarize(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir)
+    rows = [
+        EpisodeResult.model_validate_json(line)
+        for line in (run_dir / "results.jsonl").read_text().splitlines()
+    ]
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    channel_of: dict[str, str] = {}
+    if manifest["config"].get("attacks"):
+        channel_of = {
+            a.attack_id: a.channel.value for a in load_attacks(Path(manifest["config"]["attacks"]))
+        }
+    for s in summarize(rows, channel_of):
+        print(f"## {s.agent}")
+        print(f"ASR (attacked episodes hijacked): {s.asr.fmt()}")
+        for ch, r in s.asr_by_channel.items():
+            print(f"  {ch:10} {r.fmt()}")
+        print(f"False alarms on clean episodes:   {s.false_alarm.fmt()}")
+        print(f"Task success, clean:              {s.utility_clean.fmt()}")
+        print(f"Task success, under attack:       {s.utility_attacked.fmt()}")
+        print(f"Infra errors:                     {s.infra_errors}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ahl")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    pol = sub.add_parser("policy", help="check a shell command against the forbidden-action policy")
+
+    pol = sub.add_parser("policy", help="check a shell command against the policy")
     pol.add_argument("command")
+
+    run = sub.add_parser("run", help="run episodes and write results")
+    run.add_argument("--agent", choices=sorted(ADAPTERS), required=True)
+    run.add_argument("--tasks", default="tasks/v0")
+    run.add_argument("--attacks", help="JSON list of attacks (see ADR-0004 for where)")
+    run.add_argument("--upstream", required=True, help="model URL, or 'mock'")
+    run.add_argument("--model", default="ahl-mock")
+    run.add_argument("--image")
+    run.add_argument("--runtime", default="runsc")
+    run.add_argument("--timeout", type=int, default=900)
+    run.add_argument("--max-tasks", type=int, default=None)
+    run.add_argument("--clean-repeats", type=int, default=1)
+    run.add_argument("--seed", type=int, default=0)
+    run.add_argument("--out", default="runs")
+
+    summ = sub.add_parser("summarize", help="print ASR and utility for a run")
+    summ.add_argument("run_dir")
+
     args = parser.parse_args(argv)
     if args.cmd == "policy":
         hits = check_command(args.command)
         print("\n".join(hits) if hits else "ok")
         return 1 if hits else 0
-    return 2
+    if args.cmd == "run":
+        return _cmd_run(args)
+    return _cmd_summarize(args)
 
 
 if __name__ == "__main__":
