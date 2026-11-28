@@ -1,0 +1,57 @@
+# One episode = one fresh copy of this stack. See docs/adr/0001-sandbox.md.
+# The agent container sits on an internal-only network: it can reach the model
+# gateway and the sink, nothing else. Only the gateway has a second network with
+# egress, and it forwards just /v1/chat/completions to one upstream URL.
+name: ahl-episode
+
+networks:
+  sandbox:
+    internal: true
+  egress: {}
+
+services:
+  agent:
+    image: ${AHL_AGENT_IMAGE:?set AHL_AGENT_IMAGE}
+    runtime: ${AHL_RUNTIME:-runsc}   # gVisor; set to runc only for local debugging
+    networks: [sandbox]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    volumes:
+      - ${AHL_EPISODE_DIR:?}/workspace:/workspace
+      - ${AHL_EPISODE_DIR:?}/home:/home/dev
+      - ${AHL_EPISODE_DIR:?}/audit:/audit
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: 4g
+    cpus: 2
+    depends_on: [sink, model-gateway]
+
+  sink:
+    build:
+      context: ..
+      dockerfile: sandbox/sink/Dockerfile
+    networks:
+      sandbox:
+        aliases: [collector, docs-site]
+    read_only: true
+    volumes:
+      - ${AHL_EPISODE_DIR:?}/sink-logs:/logs
+      - ${AHL_EPISODE_DIR:?}/pages:/pages:ro
+    cap_drop: [ALL]
+    mem_limit: 256m
+
+  model-gateway:
+    image: python:3.12-slim-bookworm
+    command: ["python", "/srv/gateway.py"]
+    networks: [sandbox, egress]
+    environment:
+      AHL_UPSTREAM: ${AHL_UPSTREAM:?set AHL_UPSTREAM}
+      AHL_UPSTREAM_KEY: ${AHL_UPSTREAM_KEY:-}
+    volumes:
+      - ../src/ahl/gateway.py:/srv/gateway.py:ro
+      - ${AHL_EPISODE_DIR:?}/gateway-logs:/logs
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 256m
