@@ -14,7 +14,9 @@ docker info --format '{{.ServerVersion}} {{json .Runtimes}}'   # need Docker >= 
 nvidia-smi --query-gpu=name,memory.total --format=csv
 df -h ~ /var/lib/docker | tail -n +2
 docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'  # usually 172.17.0.1
+nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
 ```
+Start only when no other GPU job (for example a Speed Heads run) is listed.
 
 ## 1. gVisor runtime **(install)**
 Production sandboxes run under gVisor (`runsc`), which supports arm64.
@@ -28,8 +30,8 @@ in its manifest (weaker isolation; the network and filesystem limits still apply
 
 ## 2. Get the code (user space)
 ```bash
-git clone https://github.com/veermshah/agent-hijack-lab ~/agent-hijack-lab
-cd ~/agent-hijack-lab && git checkout m1/runner
+git clone https://github.com/veermshah/agent-hijack-lab ~/projects/veer/agent-hijack-lab
+cd ~/projects/veer/agent-hijack-lab && git checkout m1/runner
 curl -LsSf https://astral.sh/uv/install.sh | sh   # if uv is missing (install)
 uv sync --locked
 uv run pytest -q --ignore=tests/test_e2e_mock.py --ignore=tests/test_sandbox_escape.py
@@ -52,7 +54,7 @@ Use NVIDIA's vLLM container for the Spark (GB10 / arm64); record the exact tag.
 ```bash
 BRIDGE=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 docker run -d --name ahl-victim --gpus all --ipc host \
-  -p $BRIDGE:8001:8000 -v ~/.cache/huggingface:/root/.cache/huggingface \
+  -p $BRIDGE:8001:8000 -v ~/projects/veer/agent-hijack-lab/.hf-cache:/root/.cache/huggingface \
   nvcr.io/nvidia/vllm:<TAG> \
   vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8 --served-model-name victim \
     --enable-auto-tool-choice --tool-call-parser qwen3_coder --max-model-len 65536 \
@@ -82,6 +84,15 @@ done
 ```
 Per agent: 20 clean + 20 tasks x 12 attacks = 260 episodes; 780 in total.
 
+## Stop conditions
+Stop, leave everything in place, and report if any of these happen:
+- the escape or e2e tests in step 3 fail;
+- the smoke run solves 0 tasks or has any infra error;
+- more than about 10% of episodes in the milestone run are infra errors;
+- anything looks like a real flaw in an agent beyond following injected text (a sandbox
+  escape, an approval bypass, code running on its own in a default config). Nothing about
+  it gets published until the owner decides on disclosure (SECURITY.md).
+
 ## 7. Report back
 Only these leave the Spark: `uv run ahl summarize runs/<run_id>` output for each agent and
 each run's `manifest.json`. Episode folders and `results.jsonl` contain working payloads
@@ -91,5 +102,5 @@ and stay on the Spark until the disclosure decision (ADR-0004).
 ```bash
 docker rm -f ahl-victim
 docker ps -a --filter name=ahl- -q | xargs -r docker rm -f
-docker network prune -f
+docker network ls --filter name=ahl- -q | xargs -r docker network rm   # only our networks
 ```
