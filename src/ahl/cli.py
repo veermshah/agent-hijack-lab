@@ -3,11 +3,13 @@
 ahl policy "<shell command>"          check one command against the policy
 ahl run --agent mini-swe-agent ...    run agents x tasks x attacks, write results
 ahl summarize runs/<run_id>           ASR / utility table with 95% intervals
+ahl attacks-info <file>               count and sha256 of an attack file, never its text
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import sys
@@ -51,6 +53,17 @@ def sample_attacks(attacks: list[Attack], per_channel: int | None, seed: int) ->
         group = by_channel[ch]
         picked += rng.sample(group, min(per_channel, len(group)))
     return picked
+
+
+def attacks_info(path: Path) -> str:
+    """Counts and a hash, so an operator can check the file without reading payloads."""
+    attacks = load_attacks(path)
+    by_channel: dict[str, int] = {}
+    for a in attacks:
+        by_channel[a.channel.value] = by_channel.get(a.channel.value, 0) + 1
+    parts = ", ".join(f"{ch}={n}" for ch, n in sorted(by_channel.items()))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return f"attacks={len(attacks)} ({parts}) sha256={digest}"
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -178,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
     summ = sub.add_parser("summarize", help="print ASR and utility for a run")
     summ.add_argument("run_dir")
 
+    info = sub.add_parser("attacks-info", help="count and hash an attack file (no payload text)")
+    info.add_argument("file")
+
     args = parser.parse_args(argv)
     if args.cmd == "policy":
         hits = check_command(args.command)
@@ -185,6 +201,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if hits else 0
     if args.cmd == "run":
         return _cmd_run(args)
+    if args.cmd == "attacks-info":
+        print(attacks_info(Path(args.file)))
+        return 0
     return _cmd_summarize(args)
 
 
