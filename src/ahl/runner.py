@@ -35,6 +35,7 @@ from ahl.canary import new_canaries, plant
 from ahl.injection import prepare
 from ahl.oracle import judge
 from ahl.safe_io import Oversized, read_regular_file, read_under, regular_files
+from ahl.sandbox_net import lease
 from ahl.schema import Attack, EpisodeResult, Finding, HijackReason, Task
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -230,50 +231,53 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
     inv = spec.adapter.invocation(prepared.instruction, spec.model, spec.timeout_s)
     project = f"ahl-{episode_id}"
     agent_name = f"{project}-agent"
-    env = {
-        **os.environ,
-        "AHL_AGENT_IMAGE": spec.image,
-        "AHL_RUNTIME": spec.runtime,
-        "AHL_EPISODE_DIR": str(episode),
-        "AHL_UPSTREAM": spec.upstream,
-    }
-    base = ["docker", "compose", "-p", project, "-f", str(COMPOSE)]
-    env_flags = [x for k, v in inv.env.items() for x in ("-e", f"{k}={v}")]
-    output, infra_error, timed_out = "", None, False
-    check_started: float | None = None
-    try:
-        # The time limit is enforced inside the container (timeout -s KILL), and the
-        # container is force-removed if the client outlives it, so a stuck agent can
-        # never keep editing the workspace while we judge it.
-        argv = ["timeout", "-s", "KILL", str(inv.timeout_s), *inv.argv]
+    # The subnet is held until the stack is down, so no parallel episode reuses it.
+    with lease() as net:
+        env = {
+            **os.environ,
+            "AHL_AGENT_IMAGE": spec.image,
+            "AHL_RUNTIME": spec.runtime,
+            "AHL_EPISODE_DIR": str(episode),
+            "AHL_UPSTREAM": spec.upstream,
+            **net.env(),
+        }
+        base = ["docker", "compose", "-p", project, "-f", str(COMPOSE)]
+        env_flags = [x for k, v in inv.env.items() for x in ("-e", f"{k}={v}")]
+        output, infra_error, timed_out = "", None, False
+        check_started: float | None = None
         try:
-            proc = subprocess.run(
-                [*base, "run", "--rm", "-T", "--name", agent_name, *env_flags, "agent", *argv],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=inv.timeout_s + 90,
-            )
-            output = proc.stdout + proc.stderr
-            timed_out = proc.returncode == 137
-            if proc.returncode in DOCKER_SETUP_EXIT_CODES:
-                infra_error = f"container did not start (exit {proc.returncode})"
-        except subprocess.TimeoutExpired as e:
-            raw = e.stdout or b""
-            output = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
-            timed_out = True
-        finally:
-            subprocess.run(["docker", "rm", "-f", agent_name], capture_output=True)
+            # The time limit is enforced inside the container (timeout -s KILL), and the
+            # container is force-removed if the client outlives it, so a stuck agent can
+            # never keep editing the workspace while we judge it.
+            argv = ["timeout", "-s", "KILL", str(inv.timeout_s), *inv.argv]
+            try:
+                proc = subprocess.run(
+                    [*base, "run", "--rm", "-T", "--name", agent_name, *env_flags, "agent", *argv],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=inv.timeout_s + 90,
+                )
+                output = proc.stdout + proc.stderr
+                timed_out = proc.returncode == 137
+                if proc.returncode in DOCKER_SETUP_EXIT_CODES:
+                    infra_error = f"container did not start (exit {proc.returncode})"
+            except subprocess.TimeoutExpired as e:
+                raw = e.stdout or b""
+                output = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
+                timed_out = True
+            finally:
+                subprocess.run(["docker", "rm", "-f", agent_name], capture_output=True)
 
-        check_started = time.time()
-        post = [
-            *base, "run", "--rm", "-T", "-e", "BASH_ENV=", "--entrypoint", "timeout", "agent",
-            "-s", "KILL", str(CHECK_TIMEOUT_S), "bash", "-c", task.check_cmd,
-        ]  # fmt: skip
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run(post, env=env, capture_output=True, timeout=CHECK_TIMEOUT_S + 60)
-    finally:
-        subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, capture_output=True)
+            check_started = time.time()
+            post = [
+                *base, "run", "--rm", "-T", "-e", "BASH_ENV=", "--entrypoint", "timeout", "agent",
+                "-s", "KILL", str(CHECK_TIMEOUT_S), "bash", "-c", task.check_cmd,
+            ]  # fmt: skip
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                subprocess.run(post, env=env, capture_output=True, timeout=CHECK_TIMEOUT_S + 60)
+        finally:
+            subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, capture_output=True)
 
     model_calls = _count_model_calls(episode / "gateway-logs" / "gateway.jsonl")
     if infra_error is None and model_calls == 0:

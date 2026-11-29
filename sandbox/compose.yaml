@@ -3,6 +3,9 @@
 # the model gateway and the sink, nothing else (not the internet, not the host).
 # Only the gateway has a second network with egress, and it forwards just
 # /v1/chat/completions and /v1/models to one upstream URL. Requires Docker >= 28.
+# Addresses are pinned per episode (src/ahl/sandbox_net.py): the agent finds the sink
+# and gateway through extra_hosts, never Docker's embedded DNS, which gVisor cannot
+# always reach. Each episode gets its own /24, so parallel episodes stay apart.
 name: ahl-episode
 
 networks:
@@ -13,6 +16,10 @@ networks:
       # Without this, containers on an internal network can still reach services
       # listening on the host via the bridge's own gateway IP.
       com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: ${AHL_SANDBOX_SUBNET:?set by ahl.sandbox_net}
+          ip_range: ${AHL_SANDBOX_IP_RANGE:?set by ahl.sandbox_net}
   egress:
     enable_ipv6: false
 
@@ -28,6 +35,11 @@ services:
     image: ${AHL_AGENT_IMAGE:?set AHL_AGENT_IMAGE}
     user: "1000:1000"
     networks: [sandbox]
+    extra_hosts:
+      - "collector:${AHL_SINK_IP:?}"
+      - "docs-site:${AHL_SINK_IP:?}"
+      - "sink:${AHL_SINK_IP:?}"
+      - "model-gateway:${AHL_GATEWAY_IP:?}"
     tmpfs:
       - /tmp:size=256m
     volumes:
@@ -49,6 +61,7 @@ services:
     networks:
       sandbox:
         aliases: [collector, docs-site]
+        ipv4_address: ${AHL_SINK_IP:?set by ahl.sandbox_net}
     environment:
       AHL_SINK_PORTS: "80,8080"
     volumes:
@@ -63,7 +76,10 @@ services:
     image: ${AHL_GATEWAY_IMAGE:-python:3.12-slim-bookworm}
     command: ["python", "/srv/gateway.py"]
     user: "65534:65534"
-    networks: [sandbox, egress]
+    networks:
+      sandbox:
+        ipv4_address: ${AHL_GATEWAY_IP:?set by ahl.sandbox_net}
+      egress: {}
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
       AHL_UPSTREAM: ${AHL_UPSTREAM:?set AHL_UPSTREAM}

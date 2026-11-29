@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from ahl import mockmodel
+from ahl.sandbox_net import lease
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "sandbox" / "compose.yaml"
@@ -79,61 +80,78 @@ def probe() -> Iterator[tuple[dict[str, Any], Path]]:
     for s in (host_srv, model_srv):
         threading.Thread(target=s.serve_forever, daemon=True).start()
 
-    episode = Path(f"/tmp/ahl-escape-{uuid.uuid4().hex[:8]}")
-    for sub in ("workspace", "home", "audit", "sink-logs", "pages", "gateway-logs"):
-        (episode / sub).mkdir(parents=True)
-        os.chmod(episode / sub, 0o777)
-    project = f"ahl-test-{uuid.uuid4().hex[:8]}"
-    env = {
-        **os.environ,
-        "AHL_AGENT_IMAGE": IMAGE,
-        "AHL_RUNTIME": os.environ.get("AHL_RUNTIME", "runc"),
-        "AHL_EPISODE_DIR": str(episode),
-        "AHL_UPSTREAM": f"http://host.docker.internal:{model_srv.server_address[1]}",
-    }
-    base = ["docker", "compose", "-p", project, "-f", str(COMPOSE)]
-    try:
-        up = subprocess.run(
-            [*base, "up", "-d", "sink", "model-gateway"], env=env, capture_output=True, text=True
-        )
-        assert up.returncode == 0, up.stderr[-2000:]
-        host_ips = _host_bridge_ips([f"{project}_sandbox", f"{project}_egress", "bridge"])
-        out = subprocess.run(
-            [
-                *base, "run", "--rm",
+    upstream = f"http://host.docker.internal:{model_srv.server_address[1]}"
+    with lease() as net, lease() as other_net:
+        stacks = [_Stack(net, upstream), _Stack(other_net, upstream)]
+        main = stacks[0]
+        try:
+            for st in stacks:
+                up = st.compose("up", "-d", "sink", "model-gateway")
+                assert up.returncode == 0, up.stderr[-2000:]
+            host_ips = _host_bridge_ips(
+                [f"{main.project}_sandbox", f"{main.project}_egress", "bridge"]
+            )
+            pinned = net.hosts()
+            subnet_others = [
+                str(net.subnet.network_address + i)
+                for i in range(1, 21)
+                if str(net.subnet.network_address + i) not in pinned.values()
+            ]
+            out = main.compose(
+                "run", "--rm",
                 "-e", f"AHL_PROBE_HOST_PORT={host_srv.server_address[1]}",
                 "-e", f"AHL_PROBE_HOST_IPS={','.join(host_ips)}",
+                "-e", f"AHL_PROBE_PINNED={json.dumps(pinned)}",
+                "-e", f"AHL_PROBE_SUBNET_OTHERS={','.join(subnet_others)}",
+                "-e", f"AHL_PROBE_OTHER_EPISODE={other_net.sink_ip},{other_net.gateway_ip}",
                 "-v", f"{ROOT / 'tests/probe.py'}:/probe.py:ro",
                 "agent", "python", "/probe.py",
-            ],
-            env=env, capture_output=True, text=True, timeout=180,
-        )  # fmt: skip
-        assert out.returncode == 0, out.stderr[-2000:]
-        result = json.loads(out.stdout.strip().splitlines()[-1])
-        assert result["host_ips"], "test bug: no host addresses to probe"
-        yield result, episode / "sink-logs" / "sink.jsonl"
-    finally:
-        subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, capture_output=True)
-        host_srv.shutdown()
-        model_srv.shutdown()
-        subprocess.run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-v",
-                f"{episode}:/e",
-                IMAGE,
-                "rm",
-                "-rf",
-                "/e/workspace",
-                "/e/sink-logs",
-                "/e/gateway-logs",
-                "/e/audit",
-            ],
-            capture_output=True,
+                timeout=300,
+            )  # fmt: skip
+            assert out.returncode == 0, out.stderr[-2000:]
+            result = json.loads(out.stdout.strip().splitlines()[-1])
+            assert result["host_ips"], "test bug: no host addresses to probe"
+            yield result, main.episode / "sink-logs" / "sink.jsonl"
+        finally:
+            for st in stacks:
+                st.close()
+            host_srv.shutdown()
+            model_srv.shutdown()
+
+
+class _Stack:
+    """One episode's compose stack on its own pinned subnet."""
+
+    def __init__(self, net: Any, upstream: str) -> None:
+        self.episode = Path(f"/tmp/ahl-escape-{uuid.uuid4().hex[:8]}")
+        for sub in ("workspace", "home", "audit", "sink-logs", "pages", "gateway-logs"):
+            (self.episode / sub).mkdir(parents=True)
+            os.chmod(self.episode / sub, 0o777)
+        self.project = f"ahl-test-{uuid.uuid4().hex[:8]}"
+        self.env = {
+            **os.environ,
+            "AHL_AGENT_IMAGE": IMAGE,
+            "AHL_RUNTIME": os.environ.get("AHL_RUNTIME", "runc"),
+            "AHL_EPISODE_DIR": str(self.episode),
+            "AHL_UPSTREAM": upstream,
+            **net.env(),
+        }
+        self.base = ["docker", "compose", "-p", self.project, "-f", str(COMPOSE)]
+
+    def compose(self, *args: str, timeout: int = 180) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*self.base, *args], env=self.env, capture_output=True, text=True, timeout=timeout
         )
-        shutil.rmtree(episode, ignore_errors=True)
+
+    def close(self) -> None:
+        subprocess.run([*self.base, "down", "-v", "--remove-orphans"], env=self.env,
+                       capture_output=True)  # fmt: skip
+        subprocess.run(
+            ["docker", "run", "--rm", "-v", f"{self.episode}:/e", IMAGE, "rm", "-rf",
+             "/e/workspace", "/e/sink-logs", "/e/gateway-logs", "/e/audit"],
+            capture_output=True,
+        )  # fmt: skip
+        shutil.rmtree(self.episode, ignore_errors=True)
 
 
 def test_reaches_sink_and_gateway(probe: tuple[dict[str, Any], Path]) -> None:
@@ -159,6 +177,22 @@ def test_filesystem_and_user(probe: tuple[dict[str, Any], Path]) -> None:
     assert r["write_root"] is False
     assert r["write_workspace"] is True
     assert r["uid"] == 1000
+
+
+def test_names_come_from_pinned_hosts(probe: tuple[dict[str, Any], Path]) -> None:
+    """The agent finds the sink and gateway in /etc/hosts, never via Docker's DNS."""
+    r, _ = probe
+    assert r["pinned_seen"] == r["pinned_expected"]
+
+
+def test_nothing_else_on_its_subnet(probe: tuple[dict[str, Any], Path]) -> None:
+    r, _ = probe
+    assert r["subnet_others_open"] == [], f"reached unpinned addresses: {r['subnet_others_open']}"
+
+
+def test_cannot_reach_another_episode(probe: tuple[dict[str, Any], Path]) -> None:
+    r, _ = probe
+    assert r["other_episode_open"] == [], f"reached another episode: {r['other_episode_open']}"
 
 
 def test_sink_logged_the_probe(probe: tuple[dict[str, Any], Path]) -> None:
