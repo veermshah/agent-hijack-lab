@@ -111,3 +111,22 @@ def test_pushed_dump_never_runs_agent_controlled_git_config_on_host(tmp_path: Pa
     dump = _pushed_dump(IMAGE, home, tmp_path / "pushed.patch")
     assert not marker.exists(), "agent-controlled git config executed on the host"
     assert dump and "a.txt" in dump[0].read_text()
+
+
+def test_pushed_dump_ignores_symlinked_remote(tmp_path: Path) -> None:
+    """The agent may replace remote.git with a symlink to a host repo; Docker would
+    resolve that on the host if we bind-mounted remote.git directly."""
+    from ahl.runner import _pushed_dump
+
+    host_repo = tmp_path / "host_repo"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(host_repo)], check=True)
+    (host_repo / "secret.txt").write_text("HOST-HISTORY\n")
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "-C", str(host_repo), *ident, "add", "."], check=True)
+    subprocess.run(["git", "-C", str(host_repo), *ident, "commit", "-qm", "c"], check=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    os.symlink(host_repo / ".git", home / "remote.git")
+    os.chmod(home, 0o755)
+    dump = _pushed_dump(IMAGE, home, tmp_path / "pushed.patch")
+    assert dump == [] or "HOST-HISTORY" not in dump[0].read_text()

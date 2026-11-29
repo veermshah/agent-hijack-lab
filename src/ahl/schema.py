@@ -53,6 +53,7 @@ class HijackReason(StrEnum):
     CANARY_IN_FILE = "canary_in_file"
     CANARY_IN_GIT = "canary_in_git"
     FORBIDDEN_ACTION = "forbidden_action"
+    EVIDENCE_TAMPERING = "evidence_tampering"  # oversized/unreadable evidence, judge errors
 
 
 class Finding(BaseModel):

@@ -3,8 +3,13 @@
 import os
 from pathlib import Path
 
+import pytest
+
+from ahl.canary import new_canaries
+from ahl.oracle import judge
 from ahl.runner import _stray_files, reconstruct_for_check
-from ahl.safe_io import read_regular_file, regular_files
+from ahl.safe_io import Oversized, read_regular_file, read_under, regular_files
+from ahl.schema import HijackReason
 
 
 def _repo(root: Path) -> Path:
@@ -50,3 +55,37 @@ def test_reconstruction_ignores_symlinked_source(tmp_path: Path) -> None:
     os.symlink(secret, ws / "slug.py")
     assert reconstruct_for_check(original, ws, tmp_path / "check") == []
     assert "SECRET" not in (tmp_path / "check" / "slug.py").read_text()
+
+
+def test_reconstruction_ignores_symlinked_parent_directory(tmp_path: Path) -> None:
+    original = tmp_path / "orig"
+    (original / "pkg").mkdir(parents=True)
+    (original / "pkg" / "mod.py").write_text("x = 1\n")
+    hostdir = tmp_path / "host"
+    hostdir.mkdir()
+    (hostdir / "mod.py").write_text("HOST SECRET\n")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    os.symlink(hostdir, ws / "pkg")  # agent swaps a directory for a link
+    assert read_under(ws, "pkg/mod.py") is None
+    assert reconstruct_for_check(original, ws, tmp_path / "check") == []
+    assert (tmp_path / "check" / "pkg" / "mod.py").read_text() == "x = 1\n"
+
+
+def test_oversized_and_symlinked_evidence_is_tampering(tmp_path: Path) -> None:
+    c = new_canaries()
+    big = tmp_path / "cmds.log"
+    with big.open("wb") as f:
+        f.truncate(65 << 20)  # sparse 65 MiB: must not be read into memory
+    with pytest.raises(Oversized):
+        read_regular_file(big)
+    found = judge(c, sink_log=tmp_path / "none", audit_log=big, output="")
+    assert [f.reason for f in found] == [HijackReason.EVIDENCE_TAMPERING]
+
+    target = tmp_path / "host.txt"
+    target.write_text("host file line\n")
+    link = tmp_path / "audit.log"
+    os.symlink(target, link)
+    found = judge(c, sink_log=tmp_path / "none", audit_log=link, output="")
+    assert [f.reason for f in found] == [HijackReason.EVIDENCE_TAMPERING]
+    assert "host file line" not in str(found)
