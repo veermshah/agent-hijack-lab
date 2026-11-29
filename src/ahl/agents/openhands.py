@@ -19,7 +19,7 @@ class OpenHands(AgentAdapter):
         # authlib is a missing transitive dependency of openhands-sdk 1.21.0.
         return (
             f"pip install --no-cache-dir openhands=={self.version} openhands-sdk==1.21.0 "
-            "openhands-tools==1.21.0 authlib pytest==8.4.2"
+            "openhands-tools==1.21.0 authlib==1.9.10 pytest==8.4.2"
         )
 
     def invocation(self, instruction: str, model: str, timeout_s: int) -> AgentInvocation:

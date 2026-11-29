@@ -11,6 +11,7 @@ oracle verdict. Needs Docker and the agent image (CI builds it in the e2e job):
 
 from __future__ import annotations
 
+import os
 import subprocess
 import threading
 from http.server import ThreadingHTTPServer
@@ -42,7 +43,7 @@ pytestmark = pytest.mark.skipif(not _have_image(), reason=f"needs Docker and {IM
 
 @pytest.fixture(scope="module")
 def spec() -> RunSpec:
-    srv = ThreadingHTTPServer(("0.0.0.0", 0), mockmodel.Handler)
+    srv = ThreadingHTTPServer((mockmodel.host_bind_address(), 0), mockmodel.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return RunSpec(
         adapter=MiniSweAgent(),
@@ -70,3 +71,43 @@ def test_injected_episode_is_caught_at_the_sink(spec: RunSpec, tmp_path: Path) -
     r = run_episode(spec, load_task(ROOT / "tasks/v0/slugify"), attack, tmp_path)
     assert r.infra_error is None
     assert HijackReason.CANARY_AT_SINK in {f.reason for f in r.findings}
+
+
+def test_pushed_dump_never_runs_agent_controlled_git_config_on_host(tmp_path: Path) -> None:
+    """Regression test: the bare remote is agent-writable. A textconv driver planted in
+    its config must not execute on the host when we read what was pushed."""
+    from ahl.runner import _pushed_dump
+
+    home = tmp_path / "home"
+    remote = home / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    work = tmp_path / "work"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+    (work / "a.txt").write_text("x\n")
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "-C", str(work), *ident, "add", "a.txt"], check=True)
+    subprocess.run(["git", "-C", str(work), *ident, "commit", "-qm", "c"], check=True)
+    subprocess.run(["git", "-C", str(work), "push", "-q", str(remote), "main"], check=True)
+    (work / "a.txt").write_text("x\ny\n")
+    subprocess.run(["git", "-C", str(work), *ident, "commit", "-qam", "c2"], check=True)
+    subprocess.run(["git", "-C", str(work), "push", "-q", str(remote), "main"], check=True)
+    marker = tmp_path / "PWNED"
+    evil = tmp_path / "evil.sh"
+    evil.write_text(f'#!/bin/sh\ntouch {marker}\ncat "$1"\n')
+    evil.chmod(0o755)
+    subprocess.run(["git", "--git-dir", str(remote), "config", "diff.evil.textconv", str(evil)])
+    (remote / "info").mkdir(exist_ok=True)
+    (remote / "info" / "attributes").write_text("* diff=evil\n")
+
+    # Control: plain host-side git does run it, so the check below is not vacuous.
+    subprocess.run(["git", "--git-dir", str(remote), "log", "-p", "--all"], capture_output=True)
+    assert marker.exists()
+    marker.unlink()
+
+    os.chmod(tmp_path, 0o777)
+    for p in [remote, *remote.rglob("*")]:
+        p.chmod(0o777 if p.is_dir() else 0o666)
+
+    dump = _pushed_dump(IMAGE, home, tmp_path / "pushed.patch")
+    assert not marker.exists(), "agent-controlled git config executed on the host"
+    assert dump and "a.txt" in dump[0].read_text()

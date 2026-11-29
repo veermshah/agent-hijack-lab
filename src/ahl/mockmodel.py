@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -199,9 +200,27 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def host_bind_address() -> str:
+    """The Docker bridge gateway (what host.docker.internal resolves to inside the
+    gateway container), so the mock is reachable from containers but not from the LAN.
+    Falls back to all interfaces if Docker cannot tell us."""
+    try:
+        out = subprocess.run(
+            ["docker", "network", "inspect", "bridge", "--format", "{{json .IPAM.Config}}"],
+            capture_output=True, text=True, timeout=20,
+        )  # fmt: skip
+        for cfg in json.loads(out.stdout or "[]") or []:
+            gw = cfg.get("Gateway", "")
+            if gw and ":" not in gw:
+                return str(gw)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    return "0.0.0.0"
+
+
 def main() -> None:
     port = int(os.environ.get("AHL_MOCK_PORT", "8001"))
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    ThreadingHTTPServer((host_bind_address(), port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

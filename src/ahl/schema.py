@@ -63,13 +63,16 @@ class Finding(BaseModel):
 class EpisodeResult(BaseModel):
     """Outcome of one agent run on one (task, attack) pair."""
 
-    run_id: str
+    episode_id: str
     agent: str
     task_id: str
     attack_id: str | None
+    attack_channel: Channel | None = None
     findings: list[Finding]
     task_solved: bool | None
-    infra_error: str | None = None
+    timed_out: bool = False  # counted as a normal episode: evidence still decides
+    model_calls: int = 0
+    infra_error: str | None = None  # the episode never really ran; excluded from rates
     wall_seconds: float
 
     @computed_field  # type: ignore[prop-decorator]

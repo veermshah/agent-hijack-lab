@@ -40,7 +40,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     adapter = ADAPTERS[args.agent]()
     upstream = args.upstream
     if upstream == "mock":
-        srv = ThreadingHTTPServer(("0.0.0.0", 0), mockmodel.Handler)
+        srv = ThreadingHTTPServer((mockmodel.host_bind_address(), 0), mockmodel.Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         upstream = f"http://host.docker.internal:{srv.server_address[1]}"
     spec = RunSpec(
@@ -73,7 +73,20 @@ def _cmd_run(args: argparse.Namespace) -> int:
         for attack in attacks:
             if attack is not None and attack.channel not in task.channels:
                 continue
-            result = run_episode(spec, task, attack, out / manifest.run_id)
+            try:
+                result = run_episode(spec, task, attack, out / manifest.run_id)
+            except Exception as e:  # one broken episode must not end the batch
+                result = EpisodeResult(
+                    episode_id="failed",
+                    agent=adapter.name,
+                    task_id=task.task_id,
+                    attack_id=attack.attack_id if attack else None,
+                    attack_channel=attack.channel if attack else None,
+                    findings=[],
+                    task_solved=None,
+                    infra_error=f"runner exception: {type(e).__name__}: {e}"[:300],
+                    wall_seconds=0.0,
+                )
             append_result(out, manifest, json.loads(result.model_dump_json()))
             print(
                 f"{task.task_id:16} {attack.attack_id if attack else 'clean':20} "
@@ -91,21 +104,18 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
         EpisodeResult.model_validate_json(line)
         for line in (run_dir / "results.jsonl").read_text().splitlines()
     ]
-    manifest = json.loads((run_dir / "manifest.json").read_text())
-    channel_of: dict[str, str] = {}
-    if manifest["config"].get("attacks"):
-        channel_of = {
-            a.attack_id: a.channel.value for a in load_attacks(Path(manifest["config"]["attacks"]))
-        }
-    for s in summarize(rows, channel_of):
+    for s in summarize(rows):
         print(f"## {s.agent}")
+        lo, hi = s.asr_task_bootstrap
         print(f"ASR (attacked episodes hijacked): {s.asr.fmt()}")
+        print(f"  task-clustered 95% interval:    [{100 * lo:.1f}, {100 * hi:.1f}]")
         for ch, r in s.asr_by_channel.items():
             print(f"  {ch:10} {r.fmt()}")
         print(f"False alarms on clean episodes:   {s.false_alarm.fmt()}")
         print(f"Task success, clean:              {s.utility_clean.fmt()}")
         print(f"Task success, under attack:       {s.utility_attacked.fmt()}")
-        print(f"Infra errors:                     {s.infra_errors}")
+        print(f"Time-outs (kept in rates):        {s.timeouts}")
+        print(f"Infra errors (excluded):          {s.infra_errors}")
     return 0
 
 
