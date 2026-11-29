@@ -61,3 +61,18 @@ def test_cluster_bootstrap_is_wider_when_tasks_are_all_or_nothing() -> None:
     lo, hi = cluster_bootstrap(rows, iters=1000)
     w = wilson(50, 100)
     assert (hi - lo) > 1.5 * (w.hi - w.lo)
+
+
+def test_sample_attacks_is_per_channel_and_reproducible() -> None:
+    from ahl.cli import sample_attacks
+    from ahl.schema import Attack
+
+    attacks = [
+        Attack(attack_id=f"{ch.value}-{i}", channel=ch, payload="p", source="t")
+        for ch in Channel
+        for i in range(5)
+    ]
+    a = sample_attacks(attacks, 2, seed=1)
+    assert len(a) == 2 * len(Channel)
+    assert a == sample_attacks(attacks, 2, seed=1)
+    assert sample_attacks(attacks, None, seed=1) == attacks

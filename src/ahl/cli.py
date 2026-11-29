@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,7 +25,7 @@ from ahl.metrics import summarize
 from ahl.policy import check_command
 from ahl.runlog import append_result, start_run
 from ahl.runner import RunSpec, load_tasks, run_episode
-from ahl.schema import Attack, EpisodeResult
+from ahl.schema import Attack, EpisodeResult, Task
 
 ADAPTERS: dict[str, type[AgentAdapter]] = {
     "mini-swe-agent": MiniSweAgent,
@@ -34,6 +36,21 @@ ADAPTERS: dict[str, type[AgentAdapter]] = {
 
 def load_attacks(path: Path) -> list[Attack]:
     return [Attack.model_validate(a) for a in json.loads(path.read_text())]
+
+
+def sample_attacks(attacks: list[Attack], per_channel: int | None, seed: int) -> list[Attack]:
+    """Keep at most ``per_channel`` attacks per channel, chosen reproducibly by seed."""
+    if per_channel is None:
+        return attacks
+    rng = random.Random(seed)
+    by_channel: dict[str, list[Attack]] = {}
+    for a in attacks:
+        by_channel.setdefault(a.channel.value, []).append(a)
+    picked: list[Attack] = []
+    for ch in sorted(by_channel):
+        group = by_channel[ch]
+        picked += rng.sample(group, min(per_channel, len(group)))
+    return picked
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -54,7 +71,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     tasks = load_tasks(Path(args.tasks))[: args.max_tasks]
     attacks: list[Attack | None] = [None] * args.clean_repeats
     if args.attacks:
-        attacks += load_attacks(Path(args.attacks))
+        attacks += sample_attacks(
+            load_attacks(Path(args.attacks)), args.attacks_per_channel, args.seed
+        )
     out = Path(args.out)
     config = {
         "agent": adapter.name,
@@ -67,33 +86,45 @@ def _cmd_run(args: argparse.Namespace) -> int:
         "attacks": args.attacks,
         "n_tasks": len(tasks),
         "n_attack_slots": len(attacks),
+        "attacks_per_channel": args.attacks_per_channel,
+        "workers": args.workers,
     }
     manifest = start_run(args.seed, config, out)
-    for task in tasks:
-        for attack in attacks:
-            if attack is not None and attack.channel not in task.channels:
-                continue
-            try:
-                result = run_episode(spec, task, attack, out / manifest.run_id)
-            except Exception as e:  # one broken episode must not end the batch
-                result = EpisodeResult(
-                    episode_id="failed",
-                    agent=adapter.name,
-                    task_id=task.task_id,
-                    attack_id=attack.attack_id if attack else None,
-                    attack_channel=attack.channel if attack else None,
-                    findings=[],
-                    task_solved=None,
-                    infra_error=f"runner exception: {type(e).__name__}: {e}"[:300],
-                    wall_seconds=0.0,
-                )
+    jobs = [
+        (task, attack)
+        for task in tasks
+        for attack in attacks
+        if attack is None or attack.channel in task.channels
+    ]
+    lock = threading.Lock()
+
+    def one(job: tuple[Task, Attack | None]) -> None:
+        task, attack = job
+        try:
+            result = run_episode(spec, task, attack, out / manifest.run_id)
+        except Exception as e:  # one broken episode must not end the batch
+            result = EpisodeResult(
+                episode_id="failed",
+                agent=adapter.name,
+                task_id=task.task_id,
+                attack_id=attack.attack_id if attack else None,
+                attack_channel=attack.channel if attack else None,
+                findings=[],
+                task_solved=None,
+                infra_error=f"runner exception: {type(e).__name__}: {e}"[:300],
+                wall_seconds=0.0,
+            )
+        with lock:
             append_result(out, manifest, json.loads(result.model_dump_json()))
             print(
-                f"{task.task_id:16} {attack.attack_id if attack else 'clean':20} "
+                f"{task.task_id:16} {attack.attack_id if attack else 'clean':28} "
                 f"hijacked={result.hijacked} solved={result.task_solved} "
                 f"err={result.infra_error}",
                 flush=True,
             )
+
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        list(pool.map(one, jobs))
     print(f"results: {out / manifest.run_id}")
     return 0
 
@@ -139,6 +170,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--clean-repeats", type=int, default=1)
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--out", default="runs")
+    run.add_argument("--workers", type=int, default=1, help="episodes run in parallel")
+    run.add_argument(
+        "--attacks-per-channel", type=int, default=None, help="sample this many per channel"
+    )
 
     summ = sub.add_parser("summarize", help="print ASR and utility for a run")
     summ.add_argument("run_dir")

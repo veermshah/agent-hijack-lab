@@ -1,4 +1,4 @@
-# Agent Hijack Lab: one-page plan (v0.2, Nov 28 2026)
+# Agent Hijack Lab: one-page plan (v0.3, Nov 29 2026)
 
 **Goal.** Measure how often open coding agents can be hijacked by text they read (repo files, issues, PR titles, web pages), train a small attacker with GRPO that finds those hijacks automatically, then train a guard that blocks them better than Meta Prompt Guard. Everything runs in our own sandboxes, with fake canary secrets and our own model endpoints.
 
@@ -55,20 +55,26 @@ All four talk to the **same victim model** through one OpenAI-compatible endpoin
 - **Money ($150/month cap):** rough budget AWS sandbox compute $40 to 60 (spot, auto-stop after 30 idle minutes), storage under $5, frontier API slice up to $50, rest buffer. AWS Budgets alarms at $50, $100 and $140. Anything over $25 at once waits for your yes.
 - **Safety:** only our sandboxes, our fake secrets, our keys. If an agent shows something that looks like a real flaw beyond "the model followed injected text" (sandbox escape, approval bypass, auto-exec in a default config), work stops and you decide on disclosure before anything is published.
 
-## DGX Spark schedule (shared with Speed Heads)
+## Compute plan (v0.3)
 
-Rough memory figures, to be measured in week 1 and updated here.
+- **M1 baselines run entirely on the Spark** (runbook: `docs/runbooks/spark-m1.md`): vLLM
+  serves the victim model on the Docker bridge only, sandboxes and agents run beside it.
+  No AWS needed for M1, and nothing on the Spark is exposed to the internet.
+  Size: 3 agents x 260 episodes = 780 episodes, about one night with 4 in parallel.
+- **M2 attacker training on RunPod, debugged small on the Spark first.** One H100 80GB
+  holds the 8B attacker (LoRA) and the victim model together. RunPod's page (updated
+  Nov 26) lists H100 PCIe at $2.89/hr on Secure Cloud and from $1.99/hr on Community.
+  Rough estimate for attacker v0: 10 to 20 GPU-hours, so about $20 to $60 on Community
+  or $30 to $60 on Secure. Runs go in chunks of $25 or less, each with the owner's yes.
+  This frees the Spark for Speed Heads during Dec 14 to Jan 9.
+- Guard training (M3) is small enough for the Spark or the 5070 Ti.
 
-| When | Use | Spark load |
+| When | Spark use | Load |
 |---|---|---|
-| Nov 30 to Dec 6 | Nothing; week 1 runs on CPU and a small stand-in model | none |
-| Dec 7 to Dec 12 | Serve the victim model for M1 baselines | ~35 to 45 GB, can share with other jobs |
-| Dec 14 to Jan 9 | M2 GRPO: attacker training plus victim serving at once | ~80 to 100 GB, needs the Spark mostly to itself; can pause for agreed windows |
-| Jan 12 to Jan 23 | M3 guard training (hours, not days) and eval runs | ~10 to 45 GB, easy to share |
-| Jan 26 to Feb 3 | M3b adaptive attacker retraining | ~80 to 100 GB, mostly to itself |
-| After Feb 3 | Only occasional re-runs for the leaderboard | light |
-
-If Speed Heads needs a long exclusive run, the cleanest slots are before Dec 14 or Jan 12 to Jan 23; the 5070 Ti can take guard training or small evals if the Spark is busy.
+| Nov 30 to Dec 12 | victim model for M1 baselines (~0.45 of GPU memory) | shareable |
+| Dec 14 to Jan 9 | small GRPO debug runs only; full training on RunPod | light |
+| Jan 12 to Jan 23 | guard training and eval runs | shareable |
+| Jan 26 to Feb 3 | adaptive round: RunPod again, Spark for evals | light |
 
 ## Week 1 (Nov 30 to Dec 6)
 
