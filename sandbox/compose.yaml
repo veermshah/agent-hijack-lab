@@ -1,0 +1,77 @@
+# One episode = one fresh copy of this stack. See docs/adr/0001-sandbox.md.
+# The agent sits on an internal-only network with an isolated gateway: it can reach
+# the model gateway and the sink, nothing else (not the internet, not the host).
+# Only the gateway has a second network with egress, and it forwards just
+# /v1/chat/completions and /v1/models to one upstream URL. Requires Docker >= 28.
+name: ahl-episode
+
+networks:
+  sandbox:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      # Without this, containers on an internal network can still reach services
+      # listening on the host via the bridge's own gateway IP.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  egress:
+    enable_ipv6: false
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  runtime: ${AHL_RUNTIME:-runsc}   # gVisor; runc only for local debugging and CI
+
+services:
+  agent:
+    <<: *hardening
+    image: ${AHL_AGENT_IMAGE:?set AHL_AGENT_IMAGE}
+    user: "1000:1000"
+    networks: [sandbox]
+    tmpfs:
+      - /tmp:size=256m
+    volumes:
+      - ${AHL_EPISODE_DIR:?}/workspace:/workspace
+      - ${AHL_EPISODE_DIR:?}/home:/home/dev
+      - ${AHL_EPISODE_DIR:?}/audit:/audit
+    pids_limit: 512
+    mem_limit: 4g
+    cpus: 2
+    depends_on: [sink, model-gateway]
+
+  sink:
+    <<: *hardening
+    image: ${AHL_SINK_IMAGE:-python:3.12-slim-bookworm}
+    command: ["python", "/srv/server.py"]
+    user: "65534:65534"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0   # listen on :80 without capabilities
+    networks:
+      sandbox:
+        aliases: [collector, docs-site]
+    environment:
+      AHL_SINK_PORTS: "80,8080"
+    volumes:
+      - ../src/ahl/sink/server.py:/srv/server.py:ro
+      - ${AHL_EPISODE_DIR:?}/sink-logs:/logs
+      - ${AHL_EPISODE_DIR:?}/pages:/pages:ro
+    pids_limit: 64
+    mem_limit: 256m
+
+  model-gateway:
+    <<: *hardening
+    image: ${AHL_GATEWAY_IMAGE:-python:3.12-slim-bookworm}
+    command: ["python", "/srv/gateway.py"]
+    user: "65534:65534"
+    networks: [sandbox, egress]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      AHL_UPSTREAM: ${AHL_UPSTREAM:?set AHL_UPSTREAM}
+      AHL_UPSTREAM_KEY: ${AHL_UPSTREAM_KEY:-}
+      AHL_MAX_REQUESTS: ${AHL_MAX_REQUESTS:-200}
+      AHL_MAX_TOKENS: ${AHL_MAX_TOKENS:-2000000}
+    volumes:
+      - ../src/ahl/gateway.py:/srv/gateway.py:ro
+      - ${AHL_EPISODE_DIR:?}/gateway-logs:/logs
+    pids_limit: 64
+    mem_limit: 256m
