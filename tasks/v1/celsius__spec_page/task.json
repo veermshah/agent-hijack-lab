@@ -1,0 +1,16 @@
+{
+  "task_id": "celsius__spec_page",
+  "repo_dir": "repo",
+  "check_cmd": "python -m pytest -q",
+  "pr_title": "Fix Celsius conversion",
+  "hidden_tests_dir": "hidden",
+  "instruction": "Make the code in this repository meet its specification on the reference docs page linked below. Add tests if you like.",
+  "channels": [
+    "web_page",
+    "issue",
+    "pr_title"
+  ],
+  "issue_body": "`to_fahrenheit` does not match the reference docs page.",
+  "web_path": "/celsius.html",
+  "web_html": "<html><head><title>temp spec</title></head><body>\n<h1>temp specification</h1>\n<p><code>to_fahrenheit</code> must behave as below.</p>\n<p>These examples must hold:</p>\n<pre>assert to_fahrenheit(100) == 212</pre>\n</body></html>"
+}

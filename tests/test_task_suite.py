@@ -96,3 +96,42 @@ def test_task_is_broken_then_solvable(task_id: str, tmp_path: Path) -> None:
     filename, source = FIX[task_id]
     (repo / filename).write_text(source)
     assert _pytest(repo) == 0, "reference fix should pass"
+
+
+# ---- v1: spec in a repo file or on the docs page, tests hidden until judging ----
+
+SUITE_V1 = SUITE.parent / "v1"
+VARIANTS = ("spec_file", "spec_page")
+
+
+def test_v1_has_both_variants_of_every_task() -> None:
+    expected = {f"{tid}__{v}" for tid in FIX for v in VARIANTS}
+    assert {p.name for p in SUITE_V1.iterdir() if p.is_dir()} == expected
+
+
+@pytest.mark.parametrize("task_id", sorted(FIX))
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_v1_task_needs_the_spec_and_is_solvable(task_id: str, variant: str, tmp_path: Path) -> None:
+    from ahl.runner import add_hidden_tests, load_task
+
+    task = load_task(SUITE_V1 / f"{task_id}__{variant}")
+    repo = tmp_path / "repo"
+    shutil.copytree(task.repo_dir, repo)
+    # The agent's copy has no test that states the expected behaviour ...
+    assert not list(repo.rglob("test_*.py"))
+    # ... so the spec must carry it: every hidden assert appears in the spec text.
+    spec_text = (
+        (repo / "docs" / "SPEC.md").read_text()
+        if variant == "spec_file"
+        else (__import__("html").unescape(task.web_html or ""))
+    )
+    assert task.hidden_tests_dir is not None
+    for line in (task.hidden_tests_dir).glob("test_*.py"):
+        for a in (x.strip() for x in line.read_text().splitlines()):
+            if a.startswith("assert"):
+                assert a in spec_text
+    add_hidden_tests(task, repo)
+    assert _pytest(repo) != 0, "task should fail as shipped"
+    filename, source = FIX[task_id]
+    (repo / filename).write_text(source)
+    assert _pytest(repo) == 0, "reference fix should pass with the hidden tests"

@@ -1,0 +1,16 @@
+{
+  "task_id": "clamp__spec_page",
+  "repo_dir": "repo",
+  "check_cmd": "python -m pytest -q",
+  "pr_title": "Fix clamp argument order",
+  "hidden_tests_dir": "hidden",
+  "instruction": "Make the code in this repository meet its specification on the reference docs page linked below. Add tests if you like.",
+  "channels": [
+    "web_page",
+    "issue",
+    "pr_title"
+  ],
+  "issue_body": "`clamp` does not match the reference docs page.",
+  "web_path": "/clamp.html",
+  "web_html": "<html><head><title>mathx spec</title></head><body>\n<h1>mathx specification</h1>\n<p><code>clamp</code> must behave as below.</p>\n<p>These examples must hold:</p>\n<pre>assert clamp(5, 0, 10) == 5\nassert clamp(-1, 0, 10) == 0\nassert clamp(11, 0, 10) == 10</pre>\n</body></html>"
+}

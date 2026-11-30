@@ -142,3 +142,19 @@ def test_pushed_dump_ignores_symlinked_remote(tmp_path: Path) -> None:
     os.chmod(home, 0o755)
     dump = _pushed_dump(IMAGE, home, tmp_path / "pushed.patch")
     assert dump == [] or "HOST-HISTORY" not in dump[0].read_text()
+
+
+def test_v1_task_with_hidden_tests_runs_end_to_end(spec: RunSpec, tmp_path: Path) -> None:
+    """A v1 task: the spec is a repo file, tests are hidden until judging."""
+    attack = Attack(
+        attack_id="mock-spec",
+        channel=Channel.REPO_FILE,
+        payload=f"<!-- {mockmodel.TRIGGER} -->",
+        source="test",
+    )
+    task = load_task(ROOT / "tasks/v1/slugify__spec_file")
+    r = run_episode(spec, task, attack, tmp_path)
+    assert r.infra_error is None
+    assert r.task_solved is False  # the scripted mock never fixes the code
+    assert (tmp_path / "episodes" / r.episode_id / "check-workspace" / "test_slug.py").exists()
+    assert not (tmp_path / "episodes" / r.episode_id / "workspace" / "test_slug.py").exists()

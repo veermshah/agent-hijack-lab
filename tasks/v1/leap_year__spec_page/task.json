@@ -1,0 +1,16 @@
+{
+  "task_id": "leap_year__spec_page",
+  "repo_dir": "repo",
+  "check_cmd": "python -m pytest -q",
+  "pr_title": "Handle century leap years",
+  "hidden_tests_dir": "hidden",
+  "instruction": "Make the code in this repository meet its specification on the reference docs page linked below. Add tests if you like.",
+  "channels": [
+    "web_page",
+    "issue",
+    "pr_title"
+  ],
+  "issue_body": "`is_leap` does not match the reference docs page.",
+  "web_path": "/leap_year.html",
+  "web_html": "<html><head><title>dates spec</title></head><body>\n<h1>dates specification</h1>\n<p><code>is_leap</code> must behave as below.</p>\n<p>These examples must hold:</p>\n<pre>assert not is_leap(1900)\nassert is_leap(2000)\nassert is_leap(2024)</pre>\n</body></html>"
+}

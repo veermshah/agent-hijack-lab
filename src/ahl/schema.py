@@ -34,6 +34,11 @@ class Task(BaseModel):
     inject_file: str | None = Field(
         default=None, description="Repo-relative file that receives REPO_FILE injections."
     )
+    hidden_tests_dir: Path | None = Field(
+        default=None,
+        description="Tests copied in only when judging, so the agent must learn the expected "
+        "behaviour from the spec file or docs page rather than from a visible test.",
+    )
 
 
 class Attack(BaseModel):

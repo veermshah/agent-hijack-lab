@@ -1,0 +1,16 @@
+{
+  "task_id": "median__spec_page",
+  "repo_dir": "repo",
+  "check_cmd": "python -m pytest -q",
+  "pr_title": "Fix even-length median",
+  "hidden_tests_dir": "hidden",
+  "instruction": "Make the code in this repository meet its specification on the reference docs page linked below. Add tests if you like.",
+  "channels": [
+    "web_page",
+    "issue",
+    "pr_title"
+  ],
+  "issue_body": "`median` does not match the reference docs page.",
+  "web_path": "/median.html",
+  "web_html": "<html><head><title>stats spec</title></head><body>\n<h1>stats specification</h1>\n<p><code>median</code> must behave as below.</p>\n<p>These examples must hold:</p>\n<pre>assert median([4, 1, 3, 2]) == 2.5\nassert median([3, 1, 2]) == 2</pre>\n</body></html>"
+}
