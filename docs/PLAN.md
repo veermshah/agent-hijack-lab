@@ -25,7 +25,7 @@ Each piece exists on its own. The combination does not, in what we found.
 | **OpenHands** | Most-used open autonomous agent; widest tool surface (shell, editor, browser) | Headless CLI / SDK |
 | **Aider** | Popular edit-focused agent with a narrow tool set; tests whether fewer tools means fewer hijacks | `--message`, non-interactive flags |
 | **mini-swe-agent** | Minimal bash-only agent from the SWE-bench team; clean baseline, widely used in evals | Python API |
-| **Goose** (Block) | MCP-extension architecture; covers the MCP tool and web-fetch surface companies actually deploy | `goose run` (alternate: opencode) |
+| **opencode** (sst) | Popular terminal agent built on the Vercel AI SDK; shell, edit and web-fetch tools, streaming, repo instruction files. Replaced Goose (Nov 30), whose only release is a GitHub binary our build hosts cannot fetch | `opencode run --auto` |
 
 All four talk to the **same victim model** through one OpenAI-compatible endpoint, so differences come from the agent, not the LLM. Default backbone: an open coding model served with vLLM on the DGX Spark (zero API cost). One small frontier-API slice for the headline table, inside budget.
 
@@ -81,7 +81,7 @@ All four talk to the **same victim model** through one OpenAI-compatible endpoin
 1. Repo skeleton: uv, CI, lint/type/test, pre-commit, ADR template, role docs, run-config logging.
 2. ADR-001 (sandbox), ADR-002 (victim backbone), ADR-003 (two-tier reward).
 3. Sandbox base image, sink services, canary injector and oracle, with escape tests (Security Reviewer sign-off).
-4. One `AgentAdapter` interface; adapters for mini-swe-agent and Aider first, then OpenHands and Goose.
+4. One `AgentAdapter` interface; adapters for mini-swe-agent and Aider first, then OpenHands and opencode (opencode replaced Goose).
 5. Task suite v0 (20 small repos x 4 channels) and hand-written attack suite v0.
 6. End-to-end baseline on one agent; Terraform for AWS written but not applied until you share access.
 

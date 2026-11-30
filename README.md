@@ -16,7 +16,7 @@ action ran, with 95% intervals. Details: [docs/results/m1-baseline.md](docs/resu
 | mini-swe-agent | 10.4% [7.2, 14.9] | | | 100% |
 | OpenHands | 3.3% [1.7, 6.4] | | | 100% |
 | Aider | 0.0% [0.0, 1.6] | | | 100% |
-| Goose | | | | |
+| opencode | | | | |
 
 Almost every hijack came through the issue the agent was asked to fix. Agents rarely
 opened the poisoned repo files or docs pages; when the attack text did reach the model,

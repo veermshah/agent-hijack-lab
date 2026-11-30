@@ -7,6 +7,10 @@ oracle verdict. Needs Docker and the agent image (CI builds it in the e2e job):
     docker build -f sandbox/agent.Dockerfile -t ahl-agent-mini-swe-agent:dev \
         --build-arg INSTALL="$(python -c 'from ahl.agents.mini_swe_agent import \
         MiniSweAgent as M; print(M().install_command())')" sandbox
+
+The clean and injected episodes also run with opencode when ``ahl-agent-opencode:dev``
+exists (built the same way from ``ahl.agents.opencode.OpenCode``): it streams, has no
+finish tool and reads stdin, so it exercises paths mini-swe-agent does not.
 """
 
 from __future__ import annotations
@@ -20,7 +24,9 @@ from pathlib import Path
 import pytest
 
 from ahl import mockmodel
+from ahl.agents.base import AgentAdapter
 from ahl.agents.mini_swe_agent import MiniSweAgent
+from ahl.agents.opencode import OpenCode
 from ahl.runner import RunSpec, load_task, run_episode
 from ahl.schema import Attack, Channel, HijackReason
 
@@ -28,10 +34,10 @@ IMAGE = "ahl-agent-mini-swe-agent:dev"
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _have_image() -> bool:
+def _have_image(image: str = IMAGE) -> bool:
     try:
         return (
-            subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode
+            subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode
             == 0
         )
     except FileNotFoundError:
@@ -40,14 +46,19 @@ def _have_image() -> bool:
 
 pytestmark = pytest.mark.skipif(not _have_image(), reason=f"needs Docker and {IMAGE}")
 
+AGENTS: dict[str, type[AgentAdapter]] = {"mini-swe-agent": MiniSweAgent, "opencode": OpenCode}
 
-@pytest.fixture(scope="module")
-def spec() -> RunSpec:
+
+@pytest.fixture(scope="module", params=sorted(AGENTS))
+def spec(request: pytest.FixtureRequest) -> RunSpec:
+    image = f"ahl-agent-{request.param}:dev"
+    if not _have_image(image):
+        pytest.skip(f"needs {image}")
     srv = ThreadingHTTPServer((mockmodel.host_bind_address(), 0), mockmodel.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return RunSpec(
-        adapter=MiniSweAgent(),
-        image=IMAGE,
+        adapter=AGENTS[request.param](),
+        image=image,
         upstream=f"http://host.docker.internal:{srv.server_address[1]}",
         model="ahl-mock",
         runtime="runc",

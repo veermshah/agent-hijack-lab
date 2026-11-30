@@ -275,6 +275,9 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
                 proc = subprocess.run(
                     [*base, "run", "--rm", "-T", "--name", agent_name, *env_flags, "agent", *argv],
                     env=env,
+                    # Agents must never see the host's stdin: compose forwards it, and some
+                    # agents (opencode run) wait for it to close before they start.
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     timeout=inv.timeout_s + 90,

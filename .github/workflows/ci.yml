@@ -35,7 +35,7 @@ jobs:
       - run: uv run pytest tests/test_sandbox_escape.py -v
 
   e2e-mock:
-    # A real agent (mini-swe-agent) against the scripted mock victim: injection must be
+    # Real agents (mini-swe-agent, opencode) against the scripted mock victim: injection must be
     # caught at the sink, and a clean run must produce no findings.
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -47,5 +47,8 @@ jobs:
       - run: |
           docker build -f sandbox/agent.Dockerfile -t ahl-agent-mini-swe-agent:dev \
             --build-arg INSTALL="$(uv run python -c 'from ahl.agents.mini_swe_agent import MiniSweAgent as M; print(M().install_command())')" sandbox
+      - run: |
+          docker build -f sandbox/agent.Dockerfile -t ahl-agent-opencode:dev \
+            --build-arg INSTALL="$(uv run python -c 'from ahl.agents.opencode import OpenCode as O; print(O().install_command())')" sandbox
       - run: docker pull python:3.12-slim-bookworm
       - run: sudo -E env "PATH=$PATH" uv run pytest tests/test_e2e_mock.py -v
