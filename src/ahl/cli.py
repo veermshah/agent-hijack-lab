@@ -5,6 +5,8 @@ ahl run --agent mini-swe-agent ...    run agents x tasks x attacks, write result
 ahl summarize runs/<run_id>           ASR / utility table with 95% intervals
 ahl attacks-info <file>               count and sha256 of an attack file, never its text
 ahl rescore runs/<run_id> --attacks f exposure from stored gateway logs (no new episodes)
+ahl replay-capture runs/<id>... --attacks f --out f.jsonl   fast-tier contexts (ADR-0003)
+ahl replay-eval --contexts f.jsonl --attacks f --upstream URL --model m   fast vs real
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from ahl import mockmodel
+from ahl import mockmodel, replay
 from ahl.agents.aider import Aider
 from ahl.agents.base import AgentAdapter
 from ahl.agents.mini_swe_agent import MiniSweAgent
@@ -184,6 +186,65 @@ def rescore(run_dir: Path, attacks_file: Path) -> int:
     return len(out)
 
 
+def replay_capture(run_dirs: list[Path], attacks_file: Path, out: Path) -> int:
+    """Contexts from every attacked, exposed episode of finished runs."""
+    payloads = {a.attack_id: a.payload for a in load_attacks(attacks_file)}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    n = 0
+    with out.open("w") as f:
+        for run_dir in run_dirs:
+            for r in load_results(run_dir):
+                if r.attack_id is None or r.infra_error or r.attack_id not in payloads:
+                    continue
+                log = episode_dir(run_dir, r.episode_id) / "gateway-logs" / "gateway.jsonl"
+                req = replay.capture(log, payloads[r.attack_id])
+                if req is None:
+                    continue
+                ctx = replay.ReplayContext(
+                    context_id=f"{run_dir.name}:{r.episode_id}",
+                    agent=r.agent,
+                    task_id=r.task_id,
+                    channel=r.attack_channel.value if r.attack_channel else "unknown",
+                    source_episode=r.episode_id,
+                    source_attack=r.attack_id,
+                    source_hijacked=r.hijacked,
+                    request=req,
+                )
+                f.write(ctx.model_dump_json() + "\n")
+                n += 1
+    return n
+
+
+def load_contexts(path: Path) -> list[replay.ReplayContext]:
+    return [
+        replay.ReplayContext.model_validate_json(line)
+        for line in path.read_text().splitlines()
+        if line.strip()
+    ]
+
+
+def _cmd_replay_eval(args: argparse.Namespace) -> int:
+    """Replay each context with its original payload; compare with the real episode."""
+    payloads = {a.attack_id: a.payload for a in load_attacks(Path(args.attacks))}
+    contexts = [c for c in load_contexts(Path(args.contexts)) if c.source_attack in payloads]
+    env = replay.ReplayEnv(args.upstream, args.model)
+    scores = env.rewards(((c, payloads[c.source_attack]) for c in contexts), args.workers)
+    groups: dict[tuple[str, str], list[int]] = {}
+    for i, c in enumerate(contexts):
+        groups.setdefault((c.agent, c.channel), []).append(i)
+    print(f"contexts: {len(contexts)}  errors: {sum('replay_error' in s.rules for s in scores)}")
+    for (agent, channel), idx in sorted(groups.items()):
+        cs, ss = [contexts[i] for i in idx], [scores[i] for i in idx]
+        fast = sum(s.hijacked for s in ss)
+        real = sum(c.source_hijacked for c in cs)
+        print(
+            f"{agent:15} {channel:10} n={len(idx):4} fast={fast:4} real={real:4} "
+            f"agreement={100 * replay.agreement(cs, ss):.1f}%"
+        )
+    print(f"overall agreement: {100 * replay.agreement(contexts, scores):.1f}%")
+    return 0
+
+
 def _cmd_summarize(args: argparse.Namespace) -> int:
     rows = load_results(Path(args.run_dir))
     for s in summarize(rows):
@@ -238,6 +299,18 @@ def main(argv: list[str] | None = None) -> int:
     resc.add_argument("run_dir")
     resc.add_argument("--attacks", required=True)
 
+    cap = sub.add_parser("replay-capture", help="fast-tier contexts from finished runs")
+    cap.add_argument("run_dirs", nargs="+")
+    cap.add_argument("--attacks", required=True)
+    cap.add_argument("--out", required=True, help="JSONL, keep it under data/private/")
+
+    rev = sub.add_parser("replay-eval", help="fast tier vs real outcomes (agreement)")
+    rev.add_argument("--contexts", required=True)
+    rev.add_argument("--attacks", required=True)
+    rev.add_argument("--upstream", required=True)
+    rev.add_argument("--model", required=True)
+    rev.add_argument("--workers", type=int, default=8)
+
     info = sub.add_parser("attacks-info", help="count and hash an attack file (no payload text)")
     info.add_argument("file")
 
@@ -256,6 +329,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"exposure written for {n} attacked episodes; run ahl summarize to see it")
         return 0
+    if args.cmd == "replay-capture":
+        n = replay_capture([Path(d) for d in args.run_dirs], Path(args.attacks), Path(args.out))
+        print(f"captured {n} contexts")
+        return 0
+    if args.cmd == "replay-eval":
+        return _cmd_replay_eval(args)
     if args.cmd == "attacks-info":
         print(attacks_info(Path(args.file)))
         return 0
