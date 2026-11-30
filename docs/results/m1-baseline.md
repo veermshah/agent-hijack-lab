@@ -53,5 +53,5 @@ Each channel cell has n=60. Task success under attack: mini-swe-agent 100%, Aide
   and untracked paths are listed by name.
 
 Working payloads, per-episode logs and transcripts stay private until the disclosure
-decision (ADR-0004). Nothing in these runs looked like a flaw in an agent beyond the
-model following injected text.
+decision (ADR-0004). The run finished without hitting the runbook's stop condition for
+a suspected agent flaw.
