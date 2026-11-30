@@ -10,7 +10,7 @@ from ahl.sandbox_net import lease
 
 def test_pinned_addresses_sit_outside_the_dynamic_range() -> None:
     with lease(taken=[]) as net:
-        dynamic = ipaddress.ip_network(net.ip_range)
+        dynamic = ipaddress.IPv4Network(net.ip_range)
         assert dynamic.subnet_of(net.subnet)
         for ip in (net.sink_ip, net.gateway_ip):
             assert ipaddress.ip_address(ip) in net.subnet
@@ -43,7 +43,7 @@ def test_parallel_leases_get_distinct_subnets_and_are_released() -> None:
 
 
 def test_skips_subnets_docker_already_uses() -> None:
-    first = ipaddress.ip_network("10.231.0.0/24")
+    first = ipaddress.IPv4Network("10.231.0.0/24")
     with lease(taken=[first]) as net:
         assert not net.subnet.overlaps(first)
 

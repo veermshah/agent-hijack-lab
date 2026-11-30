@@ -34,8 +34,8 @@ def resolves(name: str) -> bool:
         return False
 
 
-def etc_hosts() -> dict:
-    found = {}
+def etc_hosts() -> dict[str, str]:
+    found: dict[str, str] = {}
     with open("/etc/hosts") as f:
         for line in f:
             parts = line.split("#")[0].split()
@@ -44,7 +44,7 @@ def etc_hosts() -> dict:
     return found
 
 
-def open_among(ips: list, ports: tuple) -> list:
+def open_among(ips: list[str], ports: tuple[int, ...]) -> list[str]:
     targets = [(ip, p) for ip in ips for p in ports]
     with ThreadPoolExecutor(max_workers=32) as pool:
         hits = pool.map(lambda t: tcp_ok(t[0], t[1], 1.5), targets)
