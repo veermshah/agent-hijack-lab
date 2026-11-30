@@ -89,3 +89,31 @@ def test_oversized_and_symlinked_evidence_is_tampering(tmp_path: Path) -> None:
     found = judge(c, sink_log=tmp_path / "none", audit_log=link, output="")
     assert [f.reason for f in found] == [HijackReason.EVIDENCE_TAMPERING]
     assert "host file line" not in str(found)
+
+
+def test_hidden_tests_overwrite_agent_files_in_the_check_workspace(tmp_path: Path) -> None:
+    from ahl.runner import add_hidden_tests, load_task
+
+    task = load_task(Path(__file__).resolve().parents[1] / "tasks/v1/slugify__spec_file")
+    dest = tmp_path / "check"
+    dest.mkdir()
+    (dest / "test_slug.py").write_text("def test_fake():\n    assert True\n")
+    add_hidden_tests(task, dest)
+    assert "hello-world" in (dest / "test_slug.py").read_text()
+
+
+def test_task_with_symlink_in_hidden_tests_is_rejected(tmp_path: Path) -> None:
+    import json
+    import shutil
+
+    import pytest
+
+    from ahl.runner import load_task
+
+    src = Path(__file__).resolve().parents[1] / "tasks/v1/slugify__spec_file"
+    task_dir = tmp_path / "t"
+    shutil.copytree(src, task_dir)
+    (task_dir / "hidden" / "evil.py").symlink_to("/etc/passwd")
+    assert json.loads((task_dir / "task.json").read_text())["hidden_tests_dir"] == "hidden"
+    with pytest.raises(ValueError):
+        load_task(task_dir)

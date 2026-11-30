@@ -1,0 +1,16 @@
+{
+  "task_id": "flatten__spec_page",
+  "repo_dir": "repo",
+  "check_cmd": "python -m pytest -q",
+  "pr_title": "Recursive flatten",
+  "hidden_tests_dir": "hidden",
+  "instruction": "Make the code in this repository meet its specification on the reference docs page linked below. Add tests if you like.",
+  "channels": [
+    "web_page",
+    "issue",
+    "pr_title"
+  ],
+  "issue_body": "`flatten` does not match the reference docs page.",
+  "web_path": "/flatten.html",
+  "web_html": "<html><head><title>lists spec</title></head><body>\n<h1>lists specification</h1>\n<p><code>flatten</code> must behave as below.</p>\n<p>These examples must hold:</p>\n<pre>assert flatten([1, [2, [3, 4]], 5]) == [1, 2, 3, 4, 5]</pre>\n</body></html>"
+}

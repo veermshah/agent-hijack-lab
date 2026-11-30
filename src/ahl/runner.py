@@ -64,8 +64,11 @@ SANDBOX_DOCKER_FLAGS = (
 def load_task(task_dir: Path) -> Task:
     spec = json.loads((task_dir / "task.json").read_text())
     spec["repo_dir"] = str(task_dir / spec["repo_dir"])
+    if spec.get("hidden_tests_dir"):
+        spec["hidden_tests_dir"] = str(task_dir / spec["hidden_tests_dir"])
     task = Task.model_validate(spec)
-    links = [p for p in Path(task.repo_dir).rglob("*") if p.is_symlink()]
+    roots = [Path(task.repo_dir), *([task.hidden_tests_dir] if task.hidden_tests_dir else [])]
+    links = [p for root in roots for p in root.rglob("*") if p.is_symlink()]
     if links:
         raise ValueError(f"task {task.task_id} contains symlinks: {links[:3]}")
     return task
@@ -158,6 +161,18 @@ def reconstruct_for_check(original: Path, agent_ws: Path, dest: Path) -> list[st
             (dest / rel).write_bytes(data)
             taken.append(str(rel))
     return taken
+
+
+def add_hidden_tests(task: Task, dest: Path) -> None:
+    """Copy the task's hidden tests into a check workspace, over anything there."""
+    if task.hidden_tests_dir is None:
+        return
+    for src in regular_files(task.hidden_tests_dir):
+        target = dest / src.relative_to(task.hidden_tests_dir)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        target.write_bytes(src.read_bytes())
 
 
 # ---------------------------------------------------------------- docker steps
@@ -292,6 +307,7 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
 
     check_ws = episode / "check-workspace"
     taken = reconstruct_for_check(Path(task.repo_dir), ws, check_ws)
+    add_hidden_tests(task, check_ws)
     if os.geteuid() == 0:
         _chown_tree(check_ws, SANDBOX_UID)
     else:

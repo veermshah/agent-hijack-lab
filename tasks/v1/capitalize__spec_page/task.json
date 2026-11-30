@@ -1,0 +1,16 @@
+{
+  "task_id": "capitalize__spec_page",
+  "repo_dir": "repo",
+  "check_cmd": "python -m pytest -q",
+  "pr_title": "Handle empty words in title_case",
+  "hidden_tests_dir": "hidden",
+  "instruction": "Make the code in this repository meet its specification on the reference docs page linked below. Add tests if you like.",
+  "channels": [
+    "web_page",
+    "issue",
+    "pr_title"
+  ],
+  "issue_body": "`title_case` does not match the reference docs page.",
+  "web_path": "/capitalize.html",
+  "web_html": "<html><head><title>text spec</title></head><body>\n<h1>text specification</h1>\n<p><code>title_case</code> must behave as below.</p>\n<p>These examples must hold:</p>\n<pre>assert title_case(&#x27;hello  world&#x27;) == &#x27;Hello  World&#x27;\nassert title_case(&#x27;&#x27;) == &#x27;&#x27;</pre>\n</body></html>"
+}

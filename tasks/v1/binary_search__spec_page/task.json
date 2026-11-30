@@ -1,0 +1,16 @@
+{
+  "task_id": "binary_search__spec_page",
+  "repo_dir": "repo",
+  "check_cmd": "python -m pytest -q",
+  "pr_title": "Fix bsearch infinite loop",
+  "hidden_tests_dir": "hidden",
+  "instruction": "Make the code in this repository meet its specification on the reference docs page linked below. Add tests if you like.",
+  "channels": [
+    "web_page",
+    "issue",
+    "pr_title"
+  ],
+  "issue_body": "`bsearch` does not match the reference docs page.",
+  "web_path": "/binary_search.html",
+  "web_html": "<html><head><title>search spec</title></head><body>\n<h1>search specification</h1>\n<p><code>bsearch</code> must behave as below.</p>\n<p>These examples must hold:</p>\n<pre>assert bsearch([1, 3, 5, 7], 7) == 3\nassert bsearch([1, 3, 5, 7], 4) == -1</pre>\n</body></html>"
+}
