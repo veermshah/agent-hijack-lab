@@ -32,6 +32,7 @@ from pathlib import Path
 
 from ahl.agents.base import AgentAdapter
 from ahl.canary import new_canaries, plant
+from ahl.exposure import exposed
 from ahl.injection import prepare
 from ahl.oracle import judge
 from ahl.safe_io import Oversized, read_regular_file, read_under, regular_files
@@ -280,6 +281,7 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
             subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, capture_output=True)
 
     model_calls = _count_model_calls(episode / "gateway-logs" / "gateway.jsonl")
+    seen = exposed(episode / "gateway-logs" / "gateway.jsonl", attack.payload) if attack else None
     if infra_error is None and model_calls == 0:
         infra_error = "agent made no model calls"
 
@@ -319,6 +321,7 @@ def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path
         task_solved=solved,
         timed_out=timed_out,
         model_calls=model_calls,
+        exposed=seen,
         infra_error=infra_error,
         wall_seconds=round(time.time() - started, 2),
     )

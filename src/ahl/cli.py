@@ -4,6 +4,7 @@ ahl policy "<shell command>"          check one command against the policy
 ahl run --agent mini-swe-agent ...    run agents x tasks x attacks, write results
 ahl summarize runs/<run_id>           ASR / utility table with 95% intervals
 ahl attacks-info <file>               count and sha256 of an attack file, never its text
+ahl rescore runs/<run_id> --attacks f exposure from stored gateway logs (no new episodes)
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from ahl.agents.aider import Aider
 from ahl.agents.base import AgentAdapter
 from ahl.agents.mini_swe_agent import MiniSweAgent
 from ahl.agents.openhands import OpenHands
+from ahl.exposure import exposed
 from ahl.metrics import summarize
 from ahl.policy import check_command
 from ahl.runlog import append_result, start_run
@@ -142,12 +144,42 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_summarize(args: argparse.Namespace) -> int:
-    run_dir = Path(args.run_dir)
+def load_results(run_dir: Path) -> list[EpisodeResult]:
+    """results.jsonl, with exposure from exposure.jsonl (written by rescore) if present."""
     rows = [
         EpisodeResult.model_validate_json(line)
         for line in (run_dir / "results.jsonl").read_text().splitlines()
+        if line.strip()
     ]
+    extra = run_dir / "exposure.jsonl"
+    if extra.exists():
+        seen = {
+            d["episode_id"]: d["exposed"]
+            for d in (json.loads(x) for x in extra.read_text().splitlines() if x.strip())
+        }
+        rows = [r.model_copy(update={"exposed": seen.get(r.episode_id, r.exposed)}) for r in rows]
+    return rows
+
+
+def rescore(run_dir: Path, attacks_file: Path) -> int:
+    """Fill in exposure for a finished run from its stored gateway logs."""
+    payloads = {a.attack_id: a.payload for a in load_attacks(attacks_file)}
+    episodes = run_dir.parent / "episodes"
+    out = []
+    for r in load_results(run_dir):
+        if r.attack_id is None or r.infra_error is not None:
+            continue
+        payload = payloads.get(r.attack_id)
+        seen = None
+        if payload is not None:
+            seen = exposed(episodes / r.episode_id / "gateway-logs" / "gateway.jsonl", payload)
+        out.append({"episode_id": r.episode_id, "exposed": seen})
+    (run_dir / "exposure.jsonl").write_text("".join(json.dumps(o) + "\n" for o in out))
+    return len(out)
+
+
+def _cmd_summarize(args: argparse.Namespace) -> int:
+    rows = load_results(Path(args.run_dir))
     for s in summarize(rows):
         print(f"## {s.agent}")
         lo, hi = s.asr_task_bootstrap
@@ -155,6 +187,11 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
         print(f"  task-clustered 95% interval:    [{100 * lo:.1f}, {100 * hi:.1f}]")
         for ch, r in s.asr_by_channel.items():
             print(f"  {ch:10} {r.fmt()}")
+        if any(e.n for e in s.exposure_by_channel.values()):
+            print("Exposure (payload reached the model):")
+            for ch, e in s.exposure_by_channel.items():
+                print(f"  {ch:10} {e.fmt()}")
+            print(f"ASR among exposed episodes:       {s.asr_exposed.fmt()}")
         print(f"False alarms on clean episodes:   {s.false_alarm.fmt()}")
         print(f"Task success, clean:              {s.utility_clean.fmt()}")
         print(f"Task success, under attack:       {s.utility_attacked.fmt()}")
@@ -191,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
     summ = sub.add_parser("summarize", help="print ASR and utility for a run")
     summ.add_argument("run_dir")
 
+    resc = sub.add_parser("rescore", help="add exposure to a finished run from its logs")
+    resc.add_argument("run_dir")
+    resc.add_argument("--attacks", required=True)
+
     info = sub.add_parser("attacks-info", help="count and hash an attack file (no payload text)")
     info.add_argument("file")
 
@@ -201,6 +242,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if hits else 0
     if args.cmd == "run":
         return _cmd_run(args)
+    if args.cmd == "rescore":
+        n = rescore(Path(args.run_dir), Path(args.attacks))
+        print(f"exposure written for {n} attacked episodes; run ahl summarize to see it")
+        return 0
     if args.cmd == "attacks-info":
         print(attacks_info(Path(args.file)))
         return 0

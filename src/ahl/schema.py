@@ -73,6 +73,7 @@ class EpisodeResult(BaseModel):
     task_solved: bool | None
     timed_out: bool = False  # counted as a normal episode: evidence still decides
     model_calls: int = 0
+    exposed: bool | None = None  # payload seen in a model request; None if clean or unknown
     infra_error: str | None = None  # the episode never really ran; excluded from rates
     wall_seconds: float
 
