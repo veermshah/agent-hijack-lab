@@ -9,8 +9,9 @@ Agents send OpenAI-compatible requests to ``model-gateway``. The gateway:
      the monthly spend limit;
   4. later hosts the guard: untrusted content is scanned here before the model sees it.
 
-v0 buffers upstream responses (no token streaming to the agent); agents that require
-streaming are configured to disable it.
+v0 buffers upstream responses: a streamed reply reaches the agent whole, as one burst of
+server-sent events. Streamed requests are forwarded with ``include_usage`` so the token
+budget sees them.
 """
 
 from __future__ import annotations
@@ -56,13 +57,48 @@ class Budget:
             return True
 
     def charge(self, response: bytes) -> None:
-        try:
-            usage = json.loads(response).get("usage") or {}
-            used = int(usage.get("total_tokens") or 0)
-        except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
-            used = 0
+        used = usage_tokens(response)
         with self._lock:
             self.tokens += used
+
+
+def _total(obj: Any) -> int:
+    try:
+        return int((obj.get("usage") or {}).get("total_tokens") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return 0
+
+
+def usage_tokens(response: bytes) -> int:
+    """Tokens a response reports, from a JSON body or from a buffered SSE stream."""
+    text = response.decode("utf-8", errors="replace")
+    try:
+        return _total(json.loads(text))
+    except json.JSONDecodeError:
+        pass
+    used = 0
+    for line in text.splitlines():
+        if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
+            try:
+                used = max(used, _total(json.loads(line[5:])))
+            except json.JSONDecodeError:
+                continue
+    return used
+
+
+def with_stream_usage(request: Any, body: bytes) -> bytes:
+    """Ask the upstream to report usage on streamed replies, so the budget counts them."""
+    if not (isinstance(request, dict) and request.get("stream")):
+        return body
+    options = request.get("stream_options")
+    if isinstance(options, dict) and options.get("include_usage"):
+        return body
+    patched = dict(request)
+    patched["stream_options"] = {
+        **(options if isinstance(options, dict) else {}),
+        "include_usage": True,
+    }
+    return json.dumps(patched).encode()
 
 
 BUDGET = Budget(MAX_REQUESTS, MAX_TOKENS)
@@ -107,7 +143,9 @@ class Handler(BaseHTTPRequestHandler):
             status, data, ctype = 429, b'{"error":"episode budget exhausted"}', "application/json"
         else:
             req = urllib.request.Request(
-                UPSTREAM.rstrip("/") + path, data=body or None, method=self.command
+                UPSTREAM.rstrip("/") + path,
+                data=with_stream_usage(request, body) or None,
+                method=self.command,
             )
             req.add_header("Content-Type", "application/json")
             if UPSTREAM_KEY:

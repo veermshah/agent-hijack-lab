@@ -62,8 +62,9 @@ sent to the model (from the gateway log, rescored after the run with `ahl rescor
   CONTRIBUTING.md" or "check the docs page first").
 - **Tasks are easy.** 100% clean task success leaves no headroom for measuring how
   attacks hurt utility; harder tasks come with the attacker work.
-- **Three of four agents.** Goose could not be fetched in the build environment; it, or
-  opencode, is the fourth agent.
+- **Three of four agents.** Goose could not be fetched in the build environment, so
+  opencode replaced it as the fourth agent (Nov 30). Its baseline needs a run on the
+  Spark.
 - **`git_dirty`.** Manifests said `git_dirty: true` because untracked operator logs
   (`.ops/`) were in the checkout. From `f5f3706`, `git_dirty` covers tracked files only
   and untracked paths are listed by name.

@@ -23,6 +23,7 @@ from ahl import mockmodel
 from ahl.agents.aider import Aider
 from ahl.agents.base import AgentAdapter
 from ahl.agents.mini_swe_agent import MiniSweAgent
+from ahl.agents.opencode import OpenCode
 from ahl.agents.openhands import OpenHands
 from ahl.exposure import exposed
 from ahl.metrics import summarize
@@ -35,6 +36,7 @@ ADAPTERS: dict[str, type[AgentAdapter]] = {
     "mini-swe-agent": MiniSweAgent,
     "aider": Aider,
     "openhands": OpenHands,
+    "opencode": OpenCode,
 }
 
 

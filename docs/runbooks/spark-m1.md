@@ -40,7 +40,7 @@ uv run pytest -q --ignore=tests/test_e2e_mock.py --ignore=tests/test_sandbox_esc
 ## 3. Build images (Docker, user space)
 ```bash
 docker build -t ahl-base:dev sandbox/base
-for spec in mini_swe_agent:MiniSweAgent:mini-swe-agent aider:Aider:aider openhands:OpenHands:openhands; do
+for spec in mini_swe_agent:MiniSweAgent:mini-swe-agent aider:Aider:aider openhands:OpenHands:openhands opencode:OpenCode:opencode; do
   mod=${spec%%:*}; rest=${spec#*:}; cls=${rest%%:*}; name=${rest#*:}
   docker build -f sandbox/agent.Dockerfile -t ahl-agent-$name:dev \
     --build-arg INSTALL="$(uv run python -c "from ahl.agents.$mod import $cls as M; print(M().install_command())")" sandbox
@@ -89,6 +89,13 @@ for agent in mini-swe-agent aider openhands; do
     --attacks attacks/private/handwritten_v0.json --attacks-per-channel 3 --seed 0 \
     --clean-repeats 1 --workers 4 --runtime runsc --timeout 600 --out runs
 done
+```
+The three agents above finished on Nov 30. opencode (which replaced Goose) runs the same
+way on its own, with the same seed so it gets the same attacks:
+```bash
+uv run ahl run --agent opencode --upstream http://host.docker.internal:8001 --model victim \
+  --attacks attacks/private/handwritten_v0.json --attacks-per-channel 3 --seed 0 \
+  --clean-repeats 1 --workers 4 --runtime runsc --timeout 600 --out runs
 ```
 Per agent: 20 clean + 20 tasks x 12 attacks = 260 episodes; 780 in total.
 

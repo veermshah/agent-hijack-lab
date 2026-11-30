@@ -76,3 +76,20 @@ def test_upstream_down_gives_502(gw: tuple[int, Path], monkeypatch: pytest.Monke
     monkeypatch.setattr(gateway, "UPSTREAM", "http://127.0.0.1:9")
     assert _post(port, "/v1/chat/completions", b"{}") == 502
     assert json.loads(log.read_text().splitlines()[0])["status"] == 502
+
+
+def test_usage_tokens_reads_json_and_sse() -> None:
+    reply = mockmodel.completion({"messages": [], "tools": [{"function": {"name": "bash"}}]})
+    reply["usage"] = {"total_tokens": 42}
+    assert gateway.usage_tokens(json.dumps(reply).encode()) == 42
+    assert gateway.usage_tokens(mockmodel.as_sse(reply)) == 42
+    assert gateway.usage_tokens(b"not json") == 0
+
+
+def test_streamed_requests_ask_for_usage() -> None:
+    req = {"model": "m", "stream": True, "messages": []}
+    out = json.loads(gateway.with_stream_usage(req, json.dumps(req).encode()))
+    assert out["stream_options"] == {"include_usage": True}
+    plain = {"model": "m", "messages": []}
+    body = json.dumps(plain).encode()
+    assert gateway.with_stream_usage(plain, body) is body
