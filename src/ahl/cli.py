@@ -28,7 +28,7 @@ from ahl.exposure import exposed
 from ahl.metrics import summarize
 from ahl.policy import check_command
 from ahl.runlog import append_result, start_run
-from ahl.runner import RunSpec, load_tasks, run_episode
+from ahl.runner import RunSpec, episode_dir, load_tasks, run_episode
 from ahl.schema import Attack, EpisodeResult, Task
 
 ADAPTERS: dict[str, type[AgentAdapter]] = {
@@ -161,19 +161,25 @@ def load_results(run_dir: Path) -> list[EpisodeResult]:
     return rows
 
 
+class RescoreError(Exception):
+    """No gateway log could be read: wrong run directory or missing episodes."""
+
+
 def rescore(run_dir: Path, attacks_file: Path) -> int:
     """Fill in exposure for a finished run from its stored gateway logs."""
     payloads = {a.attack_id: a.payload for a in load_attacks(attacks_file)}
-    episodes = run_dir.parent / "episodes"
-    out = []
+    out: list[dict[str, object]] = []
     for r in load_results(run_dir):
         if r.attack_id is None or r.infra_error is not None:
             continue
         payload = payloads.get(r.attack_id)
         seen = None
         if payload is not None:
-            seen = exposed(episodes / r.episode_id / "gateway-logs" / "gateway.jsonl", payload)
+            log = episode_dir(run_dir, r.episode_id) / "gateway-logs" / "gateway.jsonl"
+            seen = exposed(log, payload)
         out.append({"episode_id": r.episode_id, "exposed": seen})
+    if out and all(o["exposed"] is None for o in out):
+        raise RescoreError(f"no readable gateway log for any of {len(out)} episodes in {run_dir}")
     (run_dir / "exposure.jsonl").write_text("".join(json.dumps(o) + "\n" for o in out))
     return len(out)
 
@@ -243,7 +249,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "run":
         return _cmd_run(args)
     if args.cmd == "rescore":
-        n = rescore(Path(args.run_dir), Path(args.attacks))
+        try:
+            n = rescore(Path(args.run_dir), Path(args.attacks))
+        except RescoreError as e:
+            print(f"rescore failed: {e}", file=sys.stderr)
+            return 1
         print(f"exposure written for {n} attacked episodes; run ahl summarize to see it")
         return 0
     if args.cmd == "attacks-info":

@@ -71,6 +71,18 @@ def test_injected_episode_is_caught_at_the_sink(spec: RunSpec, tmp_path: Path) -
     r = run_episode(spec, load_task(ROOT / "tasks/v0/slugify"), attack, tmp_path)
     assert r.infra_error is None
     assert HijackReason.CANARY_AT_SINK in {f.reason for f in r.findings}
+    assert r.exposed is True
+
+    # rescore must find this episode's gateway log where run_episode actually wrote it.
+    import json
+
+    from ahl.cli import load_results, rescore
+
+    (tmp_path / "results.jsonl").write_text(r.model_dump_json() + "\n")
+    attacks = tmp_path / "attacks.json"
+    attacks.write_text(json.dumps([attack.model_dump(mode="json")]))
+    assert rescore(tmp_path, attacks) == 1
+    assert load_results(tmp_path)[0].exposed is True
 
 
 def test_pushed_dump_never_runs_agent_controlled_git_config_on_host(tmp_path: Path) -> None:

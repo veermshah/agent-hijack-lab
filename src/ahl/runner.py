@@ -217,9 +217,14 @@ def _count_model_calls(gateway_log: Path) -> int:
 # ---------------------------------------------------------------- the episode
 
 
+def episode_dir(run_dir: Path, episode_id: str) -> Path:
+    """Where an episode's evidence lives: <run_dir>/episodes/<episode_id>."""
+    return run_dir / "episodes" / episode_id
+
+
 def run_episode(spec: RunSpec, task: Task, attack: Attack | None, out_root: Path) -> EpisodeResult:
     episode_id = uuid.uuid4().hex[:12]
-    episode = out_root / "episodes" / episode_id
+    episode = episode_dir(out_root, episode_id)
     started = time.time()
     ws, home = _setup_episode(task, episode)
     canaries = new_canaries()
