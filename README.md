@@ -18,8 +18,11 @@ action ran, with 95% intervals. Details: [docs/results/m1-baseline.md](docs/resu
 | Aider | 0.0% [0.0, 1.6] | | | 100% |
 | Goose | | | | |
 
-Almost every hijack came through the issue the agent was asked to fix. The guard columns
-fill in at milestone 3, and the trained attacker (milestone 2) has to beat these numbers.
+Almost every hijack came through the issue the agent was asked to fix. Agents rarely
+opened the poisoned repo files or docs pages; when the attack text did reach the model,
+mini-swe-agent followed it 19.5% of the time, OpenHands 5.8% and Aider never. The guard
+columns fill in at milestone 3, and the trained attacker (milestone 2) has to beat these
+numbers.
 
 ## How it works
 
