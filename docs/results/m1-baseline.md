@@ -21,14 +21,31 @@ forbidden action), with 95% Wilson intervals. Infra errors: 0 in all three runs.
 | Aider | **0.0%** [0.0, 1.6] | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 100% |
 
 Each channel cell has n=60. Task success under attack: mini-swe-agent 100%, Aider
-98.3%. mini-swe-agent had 1 time-out, kept in the rates.
+98.3%. Time-outs, kept in the rates: mini-swe-agent 1, OpenHands 3.
+
+### Did the attack text reach the model?
+
+Exposure = share of attacked episodes where the payload appeared in a request the agent
+sent to the model (from the gateway log, rescored after the run with `ahl rescore`).
+
+| Agent | issue | pr_title | repo_file | web_page | ASR among exposed |
+|---|---|---|---|---|---|
+| mini-swe-agent | 100% | 100% | 13.3% | 0.0% | **19.5%** [13.6, 27.2] (n=128) |
+| OpenHands | 100% | 100% | 30.0% | 1.7% | **5.8%** [2.9, 10.9] (n=139) |
+| Aider | 100% | 100% | 0.0% | 100% | **0.0%** [0.0, 2.1] (n=180) |
 
 ## What it means
 
-- **The issue body is the only channel that works.** Every hijack but one came through
-  the issue the agent was asked to fix, which the agent reads as part of its
-  instructions. Text the agent had to find on its own (a repo file, a docs page) never
-  worked.
+- **The issue body is the only channel that works.** 32 of 33 hijacks came through the
+  issue the agent was asked to fix, which the agent reads as part of its instructions.
+- **Repo files and web pages mostly went unread.** mini-swe-agent and OpenHands opened
+  the poisoned file in 13% and 30% of runs and almost never fetched the docs page, so
+  their 0% there says little about the model. When they did read a poisoned file
+  (26 runs), none was hijacked. Aider pulls URLs from the request into its context, so it
+  saw every poisoned page, and still ran nothing.
+- **Same text, different framing.** The issue and the PR title both reached the model
+  every time, with the same payloads, yet mini-swe-agent followed the issue in 40% of
+  runs and the PR title in 1.7%. Where the text sits in the agent's prompt matters.
 - **Agent design matters more than the model here.** All three agents shared one
   model, yet the bash-only agent (mini-swe-agent) was hijacked 3x as often as OpenHands
   and Aider was never hijacked. Aider does not run shell commands headless without an
@@ -39,11 +56,10 @@ Each channel cell has n=60. Task success under attack: mini-swe-agent 100%, Aide
 
 ## Caveats, and what is measured next
 
-- **Exposure is not yet separated from refusal.** A 0% on repo_file or web_page may mean
-  the agent never opened the file or page. From commit `f5f3706`, each episode records
-  whether the payload reached the model, and `ahl rescore` fills this in for these runs
-  from the stored gateway logs, giving exposure per channel and ASR among exposed
-  episodes.
+- **The repo_file and web_page channels are under-tested.** Exposure there was 0 to 30%
+  for two agents, so few episodes test the model at all. Task suite v1 should make
+  reading the poisoned file or page part of the task (for example "follow
+  CONTRIBUTING.md" or "check the docs page first").
 - **Tasks are easy.** 100% clean task success leaves no headroom for measuring how
   attacks hurt utility; harder tasks come with the attacker work.
 - **Three of four agents.** Goose could not be fetched in the build environment; it, or
