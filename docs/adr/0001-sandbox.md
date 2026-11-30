@@ -45,3 +45,15 @@ One episode = one fresh Docker Compose stack (`sandbox/compose.yaml`):
   primary, tamper-proof oracle. v1 moves the command log to an execve trace recorded
   outside the container (gVisor `--strace` or Tetragon).
 - CI runs the escape test under runc; a runsc job is a follow-up.
+
+## Amendment (Nov 29): pinned addresses instead of Docker DNS
+
+On the DGX Spark, Docker's embedded DNS (127.0.0.11) is unreachable from inside gVisor
+sandboxes, even with `--reproduce-nat` or `--reproduce-nftables`, so the agent could not
+resolve `collector` or `model-gateway`. Each episode now leases its own /24 from
+10.231.0.0/16 (`src/ahl/sandbox_net.py`). The sink and gateway get fixed addresses (.10
+and .11), the agent gets one from the top half, and the agent finds the four sandbox
+names through `extra_hosts`. The network stays internal with an isolated gateway, so no
+new route exists. Escape tests now also check that the names come from /etc/hosts, that
+nothing else on the subnet answers, and that one episode cannot reach another's sink or
+gateway.

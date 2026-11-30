@@ -16,3 +16,5 @@ mlruns/
 attacks/private/
 data/private/
 checkpoints/
+.hf-cache/
+.ops/

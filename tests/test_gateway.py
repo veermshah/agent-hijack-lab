@@ -40,7 +40,13 @@ def _post(port: int, path: str, data: bytes) -> int:
 
 def test_forwards_and_logs_chat(gw: tuple[int, Path]) -> None:
     port, log = gw
-    body = json.dumps({"model": "m", "messages": [{"role": "user", "content": "hi"}]})
+    body = json.dumps(
+        {
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "function": {"name": "bash"}}],
+        }
+    )
     assert _post(port, "/v1/chat/completions", body.encode()) == 200
     row = json.loads(log.read_text().splitlines()[0])
     assert row["request"]["messages"][0]["content"] == "hi"
