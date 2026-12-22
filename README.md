@@ -1,5 +1,9 @@
 # Agent Hijack Lab
 
+[![Agent Hijack Lab demo](media/demo.gif)](media/demo.mp4)
+
+[Watch the 18-second demo](media/demo.mp4)
+
 How often can an open-source coding agent be hijacked by text it reads, such as a
 README, an issue, a PR title or a web page? And can a small guard trained on
 automatically discovered attacks stop it without blocking normal work?
